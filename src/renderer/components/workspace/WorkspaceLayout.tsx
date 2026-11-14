@@ -1,10 +1,11 @@
-import { useRef, useState, type CSSProperties } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { Columns2, Maximize2, Minimize2, Plus, Rows2, X } from "lucide-react";
 import type { ProjectWithGit } from "@shared/types";
 import { Menu } from "@/components/ui/primitives";
 import { cn } from "@/lib/cn";
 import { tr } from "@/lib/i18n";
-import { PANEL_IDS, panelsIn, type Edge, type GroupNode, type LayoutNode, type PanelId } from "@/lib/workspaceLayout";
+import { findGroup, findGroupWith, PANEL_IDS, panelsIn, type Edge, type GroupNode, type LayoutNode, type PanelId } from "@/lib/workspaceLayout";
 import { useWorkspaceStore } from "@/stores/useWorkspaceStore";
 import { usePluginsStore } from "@/stores/usePluginsStore";
 import { PANEL_META, PanelContent } from "./panels";
@@ -12,6 +13,11 @@ import { PANEL_META, PanelContent } from "./panels";
 /** Painel sendo arrastado (o dataTransfer não é legível no dragover). */
 let dragging: PanelId | null = null;
 const DRAG_TYPE = "application/x-qyrex-panel";
+
+function dragState(panel: PanelId | null) {
+  dragging = panel;
+  window.dispatchEvent(new CustomEvent("qyrex:workspace-drag", { detail: panel !== null }));
+}
 
 function edgeAt(e: React.DragEvent, el: HTMLElement): Edge {
   const r = el.getBoundingClientRect();
@@ -34,9 +40,10 @@ const EDGE_STYLE: Record<Edge, string> = {
 
 interface Ctx {
   project: ProjectWithGit;
-  visible: boolean;
+  prefix: string;
   maximized: string | null;
   allPanels: PanelId[];
+  slot: (panel: PanelId, element: HTMLDivElement | null) => void;
 }
 
 function Group({ node, ctx }: { node: GroupNode; ctx: Ctx }) {
@@ -50,67 +57,87 @@ function Group({ node, ctx }: { node: GroupNode; ctx: Ctx }) {
   // Painel de notas só é oferecido com o plugin ligado.
   const missing = PANEL_IDS.filter((p) => !ctx.allPanels.includes(p) && (p !== "notes" || notesOn));
 
+  const tabId = (panel: PanelId) => `${ctx.prefix}-tab-${panel}`;
+  const focusTab = (panel: PanelId) => requestAnimationFrame(() => document.getElementById(tabId(panel))?.focus());
+  const closeTab = (panel: PanelId) => {
+    const index = node.tabs.indexOf(panel);
+    const next = node.tabs[index + 1] ?? node.tabs[index - 1];
+    close(pid, panel);
+    if (next) focusTab(next);
+  };
+  const onTabKey = (event: KeyboardEvent<HTMLButtonElement>, panel: PanelId) => {
+    const index = node.tabs.indexOf(panel);
+    const next = event.key === "ArrowRight" ? node.tabs[(index + 1) % node.tabs.length]
+      : event.key === "ArrowLeft" ? node.tabs[(index + node.tabs.length - 1) % node.tabs.length]
+      : event.key === "Home" ? node.tabs[0]
+      : event.key === "End" ? node.tabs[node.tabs.length - 1] : null;
+    if (next) { event.preventDefault(); activate(pid, node.id, next); focusTab(next); }
+    else if (event.key === "Delete") { event.preventDefault(); closeTab(panel); }
+  };
+
   const onDrop = (e: React.DragEvent, edge: Edge) => {
     e.preventDefault();
+    e.stopPropagation();
     setDrop(null);
     const panel = (e.dataTransfer.getData(DRAG_TYPE) || dragging) as PanelId | null;
-    dragging = null;
-    if (panel && (PANEL_IDS as readonly string[]).includes(panel)) move(pid, panel, node.id, edge);
+    dragState(null);
+    if (panel && (PANEL_IDS as readonly string[]).includes(panel)) { move(pid, panel, node.id, edge); focusTab(panel); }
   };
 
   return (
     <section
-      className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border-subtle bg-bg-card/40", isMax && "absolute inset-0 z-10 bg-bg")}
+      className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-bg-card/30 shadow-sm transition-[border-color,box-shadow] focus-within:border-accent/30 focus-within:shadow-[0_0_0_1px_rgb(var(--accent)/0.06)]", isMax && "absolute inset-2 z-10 bg-bg", hiddenByMax && "invisible pointer-events-none")}
       aria-label={PANEL_META[node.active].label}
+      aria-hidden={hiddenByMax || undefined}
+      data-workspace-group={node.id}
     >
       <div
-        className="flex h-8 shrink-0 items-center gap-0.5 border-b border-border-subtle bg-bg-elevated/70 pl-1 pr-1"
+        className="flex h-9 shrink-0 items-center gap-1 border-b border-border-subtle bg-bg-elevated/45 px-1.5"
         onDragOver={(e) => {
           if (!dragging) return;
           e.preventDefault();
           setDrop("center");
         }}
-        onDragLeave={() => setDrop(null)}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop(null); }}
         onDrop={(e) => onDrop(e, "center")}
-        role="tablist"
       >
-        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto" role="tablist" aria-label={tr("Painéis do projeto")}>
           {node.tabs.map((t) => {
             const Icon = PANEL_META[t].icon;
             const active = t === node.active;
             return (
-              <div
-                key={t}
+              <div key={t} role="presentation" className={cn("group/tab flex h-7 shrink-0 items-center rounded-lg border border-transparent transition-colors", active ? "border-border-subtle bg-bg-card text-text shadow-sm" : "text-text-faint hover:bg-bg-hover/40 hover:text-text")}>
+              <button
+                type="button"
+                id={tabId(t)}
                 role="tab"
                 aria-selected={active}
-                tabIndex={0}
+                aria-controls={`${ctx.prefix}-panel-${t}`}
+                tabIndex={active ? 0 : -1}
                 draggable
                 onDragStart={(e) => {
-                  dragging = t;
+                  dragState(t);
                   e.dataTransfer.setData(DRAG_TYPE, t);
                   e.dataTransfer.effectAllowed = "move";
                 }}
                 onDragEnd={() => {
-                  dragging = null;
+                  dragState(null);
                   setDrop(null);
                 }}
                 onClick={() => activate(pid, node.id, t)}
-                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && activate(pid, node.id, t)}
-                onAuxClick={(e) => e.button === 1 && close(pid, t)}
-                className={cn(
-                  "group/tab flex h-6 shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-md px-2 text-[12px] transition-colors",
-                  active ? "bg-bg-hover text-text" : "text-text-faint hover:text-text"
-                )}
+                onKeyDown={(e) => onTabKey(e, t)}
+                onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); closeTab(t); } }}
+                className="flex h-full cursor-grab select-none items-center gap-1.5 rounded-lg px-2 text-[12px] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 active:cursor-grabbing"
                 title={tr("Arraste para mover ou dividir")}
               >
                 <Icon size={12} className={active ? "text-accent" : ""} />
                 {PANEL_META[t].label}
+              </button>
                 <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    close(pid, t);
-                  }}
-                  className="rounded p-px opacity-0 hover:bg-bg focus-visible:opacity-100 group-hover/tab:opacity-100"
+                  type="button"
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => closeTab(t)}
+                  className="mr-1 rounded p-0.5 text-text-faint opacity-0 outline-none transition-opacity hover:bg-bg-hover hover:text-text focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-accent/60 group-hover/tab:opacity-100"
                   aria-label={tr("Fechar {name}", { name: PANEL_META[t].label })}
                 >
                   <X size={10} />
@@ -158,13 +185,11 @@ function Group({ node, ctx }: { node: GroupNode; ctx: Ctx }) {
         }}
         onDrop={(e) => bodyRef.current && onDrop(e, edgeAt(e, bodyRef.current))}
       >
-        {/* Todas as abas ficam montadas (o terminal não reinicia ao trocar de aba); só a ativa aparece. */}
+        {/* Slots de apresentação; os portais ficam no hospedeiro estável do projeto. */}
         {node.tabs.map((t) => (
-          <div key={t} className={cn("absolute inset-0", t === node.active ? "block" : "hidden")}>
-            <PanelContent panel={t} project={ctx.project} visible={ctx.visible && t === node.active && !hiddenByMax} />
-          </div>
+          <div key={t} ref={(element) => ctx.slot(t, element)} data-panel-slot={t} className={cn("absolute inset-0 min-h-0 min-w-0", t === node.active ? "block" : "hidden")} />
         ))}
-        {drop && <div className={cn("pointer-events-none absolute z-20 rounded-md border-2 border-accent/70 bg-accent/10", EDGE_STYLE[drop])} />}
+        {drop && <div aria-hidden className={cn("pointer-events-none absolute z-20 rounded-lg border-2 border-accent/70 bg-accent/10 shadow-[inset_0_0_24px_rgb(var(--accent)/0.08)]", EDGE_STYLE[drop])} />}
       </div>
     </section>
   );
@@ -173,35 +198,54 @@ function Group({ node, ctx }: { node: GroupNode; ctx: Ctx }) {
 function Split({ node, ctx }: { node: Extract<LayoutNode, { kind: "split" }>; ctx: Ctx }) {
   const resize = useWorkspaceStore((s) => s.resize);
   const boxRef = useRef<HTMLDivElement>(null);
+  const stopDrag = useRef<(() => void) | null>(null);
   const [live, setLive] = useState<number[] | null>(null);
   const sizes = live ?? node.sizes;
   const row = node.dir === "row";
+
+  useLayoutEffect(() => () => stopDrag.current?.(), []);
 
   const startDrag = (index: number, e: React.PointerEvent) => {
     const box = boxRef.current;
     if (!box) return;
     e.preventDefault();
+    stopDrag.current?.();
     const total = row ? box.clientWidth : box.clientHeight;
+    if (!total) return;
     const start = row ? e.clientX : e.clientY;
     const initial = [...node.sizes];
+    const pair = initial[index] + initial[index + 1];
+    const minimum = Math.min(0.08, pair / 2);
     let current = initial;
+    let stopped = false;
     const onMove = (ev: PointerEvent) => {
       const delta = ((row ? ev.clientX : ev.clientY) - start) / total;
-      const a = Math.max(0.08, initial[index] + delta);
-      const b = Math.max(0.08, initial[index] + initial[index + 1] - a);
-      current = initial.map((s, i) => (i === index ? initial[index] + initial[index + 1] - b : i === index + 1 ? b : s));
+      const a = Math.max(minimum, Math.min(pair - minimum, initial[index] + delta));
+      current = initial.map((s, i) => i === index ? a : i === index + 1 ? pair - a : s);
       setLive(current);
     };
-    const onUp = () => {
+    const finish = (commit: boolean, render = true) => {
+      if (stopped) return;
+      stopped = true;
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("blur", onCancel);
       document.body.style.cursor = "";
-      setLive(null);
-      resize(ctx.project.id, node.id, current);
+      stopDrag.current = null;
+      if (render) setLive(null);
+      if (commit) resize(ctx.project.id, node.id, current);
+      window.dispatchEvent(new CustomEvent("qyrex:workspace-drag", { detail: false }));
     };
+    const onUp = () => finish(true);
+    const onCancel = () => finish(false);
+    stopDrag.current = () => finish(false, false);
     document.body.style.cursor = row ? "col-resize" : "row-resize";
+    window.dispatchEvent(new CustomEvent("qyrex:workspace-drag", { detail: true }));
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("blur", onCancel);
   };
 
   return (
@@ -215,6 +259,9 @@ function Split({ node, ctx }: { node: Extract<LayoutNode, { kind: "split" }>; ct
             <div
               role="separator"
               aria-orientation={row ? "vertical" : "horizontal"}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(sizes[i] / (sizes[i] + sizes[i + 1]) * 100)}
               tabIndex={0}
               onPointerDown={(e) => startDrag(i, e)}
               onKeyDown={(e) => {
@@ -226,7 +273,7 @@ function Split({ node, ctx }: { node: Extract<LayoutNode, { kind: "split" }>; ct
                 next[i + 1] -= step;
                 if (next[i] > 0.08 && next[i + 1] > 0.08) resize(ctx.project.id, node.id, next);
               }}
-              className={cn("group/sep relative shrink-0 focus-visible:outline-none", row ? "w-1.5 cursor-col-resize" : "h-1.5 cursor-row-resize")}
+              className={cn("group/sep relative shrink-0 rounded-full outline-none focus-visible:bg-accent/10", row ? "w-2 cursor-col-resize" : "h-2 cursor-row-resize")}
               aria-label={tr("Redimensionar")}
             >
               <span className={cn("absolute rounded-full bg-transparent transition-colors group-hover/sep:bg-accent/60 group-focus-visible/sep:bg-accent", row ? "inset-y-2 left-1/2 w-0.5 -translate-x-1/2" : "inset-x-2 top-1/2 h-0.5 -translate-y-1/2")} />
@@ -243,11 +290,58 @@ function Node({ node, ctx }: { node: LayoutNode; ctx: Ctx }) {
 }
 
 export function WorkspaceLayout({ layout, project, visible }: { layout: LayoutNode; project: ProjectWithGit; visible: boolean }) {
+  const prefix = useId();
   const maximized = useWorkspaceStore((s) => s.maximized[project.id] ?? null);
-  const ctx: Ctx = { project, visible, maximized, allPanels: panelsIn(layout) };
+  const validMaximized = maximized && findGroup(layout, maximized) ? maximized : null;
+  const hosts = useRef(new Map<PanelId, HTMLDivElement>());
+  const slots = useRef(new Map<PanelId, HTMLDivElement>());
+  const slot = useCallback((panel: PanelId, element: HTMLDivElement | null) => {
+    if (element) slots.current.set(panel, element);
+    else slots.current.delete(panel);
+  }, []);
+  const allPanels = panelsIn(layout);
+  const ctx: Ctx = { project, prefix, maximized: validMaximized, allPanels, slot };
+
+  // O destino de cada portal é estável. Só o hospedeiro DOM muda de slot:
+  // reorganizar o layout não desmonta painéis que continuam abertos.
+  const portals = allPanels.map((panel) => {
+    let host = hosts.current.get(panel);
+    if (!host) {
+      host = document.createElement("div");
+      host.className = "relative h-full w-full min-h-0 min-w-0 overflow-hidden outline-none";
+      host.dataset.workspacePanel = panel;
+      host.setAttribute("role", "tabpanel");
+      hosts.current.set(panel, host);
+    }
+    host.id = `${prefix}-panel-${panel}`;
+    host.setAttribute("aria-labelledby", `${prefix}-tab-${panel}`);
+    const group = findGroupWith(layout, panel);
+    const shown = visible && group?.active === panel && (!validMaximized || validMaximized === group.id);
+    host.inert = !shown;
+    return createPortal(<PanelContent panel={panel} project={project} visible={shown} />, host, panel);
+  });
+
+  useLayoutEffect(() => {
+    let relocated = false;
+    for (const [panel, host] of hosts.current) {
+      if (!allPanels.includes(panel)) { host.remove(); hosts.current.delete(panel); continue; }
+      const target = slots.current.get(panel);
+      if (target && host.parentElement !== target) {
+        if (panel === "preview" && visible) void window.workspace.preview.setBounds(null);
+        target.appendChild(host);
+        relocated = true;
+      }
+    }
+    if (relocated) window.dispatchEvent(new CustomEvent("qyrex:workspace-layout"));
+  });
+  useLayoutEffect(() => () => {
+    for (const host of hosts.current.values()) host.remove();
+    // Não limpar o mapa: o remount de efeitos do StrictMode reutiliza os hosts.
+  }, []);
   return (
-    <div className="relative flex min-h-0 flex-1 p-1.5">
+    <div className="relative flex min-h-0 flex-1 p-2" data-workspace-project={project.id}>
       <Node node={layout} ctx={ctx} />
+      {portals}
     </div>
   );
 }

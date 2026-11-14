@@ -137,6 +137,10 @@ app.whenReady().then(async () => {
   await js(`(async () => { await window.workspace.preview.open("http://localhost:5173"); return true; })()`);
   await click("Workspace");
   await click("api-pagamentos");
+  await click("README.md");
+  await wait(2000);
+  await js(`(() => { const panel=document.querySelector('[data-workspace-panel="preview"]'); const server=[...panel.querySelectorAll('button')].find(button=>button.textContent.includes('localhost:5173')); if(server)server.click(); return true; })()`);
+  await wait(700);
   await shot("workspace", "app-workspace");
   await click("Preview");
   await shot("preview", "app-preview");

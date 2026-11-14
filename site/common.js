@@ -44,6 +44,7 @@ if (tourStory) {
   const picture = tourStory.querySelector('[data-tour-image]');
   const caption = tourStory.querySelector('[data-tour-caption]');
   const position = tourStory.querySelector('[data-tour-position]');
+  const demo = tourStory.querySelector('[data-tour-demo]');
   const desktopTour = matchMedia('(min-width: 900px)');
   let active = -1;
   function showStep(index) {
@@ -53,7 +54,9 @@ if (tourStory) {
     const step = steps[index];
     picture.src = step.dataset.image;
     picture.alt = step.dataset.alt;
+    picture.closest('.shot-open')?.setAttribute('aria-label', `Ampliar captura: ${picture.alt}`);
     caption.textContent = step.dataset.caption;
+    if (demo && step.dataset.demo) demo.href = step.dataset.demo;
     position.textContent = `${String(index + 1).padStart(2, '0')} / 03 · ${step.querySelector('strong').textContent}`;
     tourStory.style.setProperty('--tour-progress', String(index / (steps.length - 1)));
   }
@@ -92,6 +95,104 @@ if (tourStory) {
   }, { passive: true });
   observeSteps();
   showStep(0);
+}
+
+// A ação principal acompanha a tela; a ordem visual e a do teclado são iguais.
+const heroActions = document.querySelector('[data-hero-actions]');
+if (heroActions) {
+  const mobile = matchMedia('(max-width: 760px)');
+  const orderActions = () => {
+    const focused = document.activeElement;
+    const primary = heroActions.querySelector(mobile.matches ? '.hero-demo' : '.hero-download');
+    if (primary !== heroActions.firstElementChild) {
+      heroActions.prepend(primary);
+      if (heroActions.contains(focused)) focused.focus({ preventScroll: true });
+    }
+  };
+  mobile.addEventListener('change', orderActions);
+  orderActions();
+}
+
+// Capturas legíveis também no celular: diálogo nativo, zoom e rolagem livre.
+const screenshotImages = [...document.querySelectorAll('.shot > img')];
+if (screenshotImages.length && typeof HTMLDialogElement !== 'undefined') {
+  const viewer = document.createElement('dialog');
+  viewer.className = 'image-viewer';
+  viewer.setAttribute('aria-labelledby', 'image-viewer-title');
+  viewer.innerHTML = `<div class="viewer-header"><h2 id="image-viewer-title"></h2><button type="button" class="viewer-close" aria-label="Fechar captura ampliada" autofocus><span aria-hidden="true">×</span></button></div><div class="viewer-viewport" tabindex="0" aria-label="Captura ampliada; use as barras de rolagem para explorar"><div class="viewer-image-wrap"><img class="viewer-image" alt=""></div></div><div class="viewer-footer"><div class="viewer-tools" role="group" aria-label="Zoom da captura"><button type="button" data-zoom="out" aria-label="Diminuir zoom">−</button><output aria-live="polite" aria-atomic="true"></output><button type="button" data-zoom="in" aria-label="Aumentar zoom">+</button><button type="button" data-zoom="fit">Ajustar</button><button type="button" data-zoom="actual">100%</button></div><a class="viewer-demo" href="https://pqueirozdev.com.br/qyrex-demo/">Explorar esta tela na demo <span aria-hidden="true">↗</span></a></div>`;
+  document.body.append(viewer);
+  const viewport = viewer.querySelector('.viewer-viewport');
+  const enlarged = viewer.querySelector('.viewer-image');
+  const title = viewer.querySelector('h2');
+  const output = viewer.querySelector('output');
+  const demoLink = viewer.querySelector('.viewer-demo');
+  let origin;
+  let scale = 1;
+  let fitted = true;
+  const demoPages = { workspace:'workspace', projetos:'projetos', arquivos:'arquivos', terminais:'terminal', processos:'processos', preview:'preview', ia:'ia', plugins:'plugins', temas:'configuracoes', git:'workspace', monitor:'monitor', inicio:'inicio', organizar:'inicio', capivara:'inicio' };
+  const fitScale = () => Math.min((viewport.clientWidth - 32) / (enlarged.naturalWidth || 1440), (viewport.clientHeight - 32) / (enlarged.naturalHeight || 900), 1);
+  function draw() {
+    if (!viewer.open || !enlarged.naturalWidth) return;
+    if (fitted) scale = fitScale();
+    enlarged.style.width = `${Math.round(enlarged.naturalWidth * scale)}px`;
+    enlarged.style.height = `${Math.round(enlarged.naturalHeight * scale)}px`;
+    output.value = `${Math.round(scale * 100)}%`;
+    viewer.querySelector('[data-zoom="out"]').disabled = scale <= Math.min(fitScale(), .1);
+    viewer.querySelector('[data-zoom="in"]').disabled = scale >= 2;
+  }
+  viewer.querySelector('.viewer-close').addEventListener('click', () => viewer.close());
+  viewer.addEventListener('click', (event) => {
+    if (event.target !== viewer) return;
+    const bounds = viewer.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) viewer.close();
+  });
+  viewer.addEventListener('close', () => {
+    document.body.classList.remove('image-viewer-open');
+    enlarged.removeAttribute('src');
+    origin?.focus({ preventScroll: true });
+  });
+  viewer.querySelectorAll('[data-zoom]').forEach((button) => button.addEventListener('click', () => {
+    const mode = button.dataset.zoom;
+    fitted = mode === 'fit';
+    if (mode === 'actual') scale = 1;
+    else if (mode === 'in') scale = Math.min(2, scale * 1.5);
+    else if (mode === 'out') scale = Math.max(Math.min(fitScale(), .1), scale / 1.5);
+    draw();
+    if (fitted) viewport.scrollTo(0, 0);
+  }));
+  enlarged.addEventListener('load', draw);
+  new ResizeObserver(() => { if (fitted) draw(); }).observe(viewport);
+  screenshotImages.forEach((picture) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'shot-open';
+    button.setAttribute('aria-label', `Ampliar captura: ${picture.alt}`);
+    button.setAttribute('aria-haspopup', 'dialog');
+    picture.before(button);
+    button.append(picture);
+    const hint = document.createElement('span');
+    hint.className = 'shot-hint';
+    hint.setAttribute('aria-hidden', 'true');
+    hint.innerHTML = '<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 7V3h4m6 0h4v4M3 13v4h4m6 0h4v-4"/></svg><span>Ampliar</span>';
+    button.append(hint);
+    button.addEventListener('click', () => {
+      origin = button;
+      title.textContent = picture.alt;
+      enlarged.alt = picture.alt;
+      fitted = true;
+      const imageName = new URL(picture.src).pathname.split('/').pop().replace(/^app-|\.webp$/g, '');
+      const page = demoPages[imageName] || 'inicio';
+      const demoUrl = new URL('https://pqueirozdev.com.br/qyrex-demo/');
+      demoUrl.searchParams.set('page', page);
+      if (['workspace', 'projetos', 'arquivos', 'terminal', 'processos', 'preview'].includes(page)) demoUrl.searchParams.set('project', 'p1');
+      demoLink.href = demoUrl.href;
+      document.body.classList.add('image-viewer-open');
+      viewer.showModal();
+      viewport.scrollTo(0, 0);
+      enlarged.src = picture.currentSrc || picture.src;
+      draw();
+    });
+  });
 }
 
 const search = document.querySelector('#docs-search');

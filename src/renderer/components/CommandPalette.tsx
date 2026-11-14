@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Bot,
@@ -30,8 +30,9 @@ import type { SearchResults } from "@shared/types";
 import { tm } from "@shared/i18n";
 import { cn } from "@/lib/cn";
 import { fuzzyScore } from "@/lib/fuzzy";
-import { attempt } from "@/lib/api";
-import { useUIStore } from "@/stores/useUIStore";
+import { attempt, errorMessage } from "@/lib/api";
+import { LatestRequest } from "@/lib/latestRequest";
+import { toast, useUIStore } from "@/stores/useUIStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useFocusStore } from "@/stores/useFocusStore";
 import { useSettingsStore } from "@/stores/useSettingsStore";
@@ -88,30 +89,46 @@ export function CommandPalette() {
   const [links, setLinks] = useState<QuickLink[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const latestSearch = useRef(new LatestRequest()).current;
+  const closePalette = useCallback(() => {
+    latestSearch.invalidate();
+    setResults(null);
+    setOpen(false);
+  }, [latestSearch, setOpen]);
 
   useEffect(() => {
+    latestSearch.invalidate();
+    setResults(null);
     if (!open) return;
+    let active = true;
     setQuery("");
     setSelected(0);
-    setResults(null);
-    if (!projectsLoaded) void loadProjects();
+    setLinks([]);
     // Links rápidos (plugin): lista vazia se o plugin estiver desligado.
-    void window.workspace.quickLinks.list(null).then((r) => setLinks(r.ok ? r.data : []));
-    setTimeout(() => inputRef.current?.focus(), 0);
+    void window.workspace.quickLinks.list(null).then((r) => { if (active) setLinks(r.ok ? r.data : []); }).catch(() => { if (active) setLinks([]); });
+    const focusTimer = setTimeout(() => inputRef.current?.focus(), 0);
+    return () => { active = false; clearTimeout(focusTimer); latestSearch.invalidate(); };
+  }, [open, latestSearch]);
+
+  useEffect(() => {
+    if (open && !projectsLoaded) void loadProjects();
   }, [open, projectsLoaded, loadProjects]);
 
   // Busca global com debounce (só dispara com 2+ caracteres).
   useEffect(() => {
+    setResults(null);
     if (!open || query.trim().length < 2) {
-      setResults(null);
+      latestSearch.invalidate();
       return;
     }
-    const t = setTimeout(async () => {
-      const data = await attempt(window.workspace.search.global(query.trim()));
-      if (data) setResults(data);
+    const t = setTimeout(() => {
+      void latestSearch.run(() => window.workspace.search.global(query.trim()), (response) => {
+        if (response.ok) setResults(response.data);
+        else toast.error(response.error);
+      }, (error) => toast.error(errorMessage(error)));
     }, 180);
-    return () => clearTimeout(t);
-  }, [query, open]);
+    return () => { clearTimeout(t); latestSearch.invalidate(); };
+  }, [query, open, latestSearch]);
 
   const lastProject = useMemo(
     () => [...projects].filter((p) => p.lastOpenedAt).sort((a, b) => (b.lastOpenedAt ?? "").localeCompare(a.lastOpenedAt ?? ""))[0] ?? projects[0],
@@ -119,7 +136,7 @@ export function CommandPalette() {
   );
 
   const commands: Command[] = useMemo(() => {
-    const close = () => setOpen(false);
+    const close = closePalette;
     const act = (fn: () => void) => () => {
       close();
       fn();
@@ -234,7 +251,7 @@ export function CommandPalette() {
     }));
 
     return [...actions, ...linkCommands, ...projectCommands, ...navCommands];
-  }, [projects, lastProject, settings?.theme, navigate, openProject, setOpen, setQuickTaskOpen, updateSettings, terminalOnly, links]);
+  }, [projects, lastProject, settings?.theme, navigate, openProject, closePalette, setQuickTaskOpen, updateSettings, terminalOnly, links]);
 
   const visible = useMemo(() => {
     const q = query.trim();
@@ -252,7 +269,7 @@ export function CommandPalette() {
 
     // Resultados da busca global que não estão cobertos pelos comandos.
     if (results) {
-      const close = () => setOpen(false);
+      const close = closePalette;
       list = list.concat(
         results.tasks.map((t) => ({
           id: `t-${t.id}`,
@@ -281,7 +298,7 @@ export function CommandPalette() {
 
     // Agrupa mantendo a ordem de relevância dentro de cada grupo.
     return list.sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group));
-  }, [commands, query, results, navigate, setOpen]);
+  }, [commands, query, results, navigate, closePalette]);
 
   useEffect(() => setSelected(0), [query, results]);
 
@@ -292,7 +309,7 @@ export function CommandPalette() {
   if (!open) return null;
 
   function onKeyDown(e: React.KeyboardEvent) {
-    if (e.key === "Escape") setOpen(false);
+    if (e.key === "Escape") closePalette();
     else if (e.key === "ArrowDown") {
       e.preventDefault();
       setSelected((s) => Math.min(s + 1, visible.length - 1));
@@ -308,7 +325,7 @@ export function CommandPalette() {
   let lastGroup = "";
 
   return createPortal(
-    <div data-overlay className="fixed inset-0 z-50 flex animate-fade-in items-start justify-center bg-black/40 pt-[14vh] backdrop-blur-[2px]" onMouseDown={() => setOpen(false)}>
+    <div data-overlay className="fixed inset-0 z-50 flex animate-fade-in items-start justify-center bg-black/40 pt-[14vh] backdrop-blur-[2px]" onMouseDown={closePalette}>
       <div
         className="w-full max-w-xl animate-pop-in overflow-hidden rounded-2xl border border-border bg-bg-elevated/95 shadow-pop backdrop-blur-xl"
         onMouseDown={(e) => e.stopPropagation()}
@@ -319,7 +336,7 @@ export function CommandPalette() {
           <input
             ref={inputRef}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { latestSearch.invalidate(); setResults(null); setQuery(e.target.value); }}
             placeholder={tr("Buscar projetos, tarefas, arquivos ou executar um comando...")}
             className="w-full bg-transparent text-[14px] text-text placeholder:text-text-faint focus:outline-none"
           />

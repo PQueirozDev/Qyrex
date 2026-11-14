@@ -167,8 +167,8 @@ async function ev(expr) {
 
 // Funções usadas dentro da página.
 const HELPERS = `
-  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
   const visible = (el) => !!el && el.getClientRects().length > 0;
+  const $$ = (sel, root = document) => [...root.querySelectorAll(sel)].filter(visible);
   const textOf = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
   const findButton = (label, root = document) =>
     $$("button", root).filter(visible).find((b) => textOf(b) === label || b.getAttribute("aria-label") === label || b.title === label) ??
@@ -609,6 +609,11 @@ await step("Workspace: abre projeto, troca layout, salva e mantém o terminal", 
   await waitFor(`$$("[role=tab]").some((t) => textOf(t) === "Terminal")`, { label: "aba Terminal do workspace" });
   await ev(`$$("[role=tab]").find((t) => textOf(t) === "Terminal").click(); return 1;`);
   await waitFor(`!!document.querySelector("main .xterm")`, { timeout: 15_000, label: "terminal do workspace" });
+  await waitFor(`!!document.querySelector('[data-workspace-panel="terminal"] .xterm-helper-textarea')`, { timeout: 15_000, label: "sessão do painel" });
+  await ev(`window.__workspaceTerminal=document.querySelector('[data-workspace-panel="terminal"] .xterm');return 1;`);
+  await sleep(1800);
+  await type(`document.querySelector('[data-workspace-panel="terminal"] .xterm-helper-textarea')`, '$qyrexContinuity = "qyrex-session-preserved"', { enter: true });
+  await sleep(500);
   // Preset Git pelo menu de layouts.
   await ev(`$$("button").find((b) => b.getAttribute("aria-label") === "Layouts").click(); return 1;`);
   await waitFor(`$$("button").some((b) => textOf(b).startsWith("Git ·"))`, { label: "menu de layouts" });
@@ -616,14 +621,48 @@ await step("Workspace: abre projeto, troca layout, salva e mantém o terminal", 
   const saved = await ev(`return JSON.parse(localStorage.getItem("qrz.ws.layout." + ${JSON.stringify(project.id)}))`);
   const flat = JSON.stringify(saved);
   if (!flat.includes('"git"') || saved.kind !== "split") throw new Error(`layout não salvo: ${flat}`);
+  if (!await ev(`return document.querySelector('[data-workspace-panel="terminal"] .xterm')===window.__workspaceTerminal`)) throw new Error("terminal remontou ao trocar preset");
+  await type(`document.querySelector('[data-workspace-panel="terminal"] .xterm-helper-textarea')`, 'echo $qyrexContinuity', { enter: true });
+  await waitFor(`(textOf(document.querySelector('[data-workspace-panel="terminal"] .xterm-rows')).match(/qyrex-session-preserved/g)??[]).length>=2`, { timeout: 10_000, label: "variável preservada na mesma PTY" });
+  await ev(`const {useWorkspaceStore}=await import('/stores/useWorkspaceStore.ts');const {findGroupWith}=await import('/lib/workspaceLayout.ts');const ws=useWorkspaceStore.getState();const layout=ws.layoutOf(${JSON.stringify(project.id)});ws.move(${JSON.stringify(project.id)},'terminal',findGroupWith(layout,'files').id,'bottom');return 1;`);
+  await sleep(300);
+  if (!await ev(`return document.querySelector('[data-workspace-panel="terminal"] .xterm')===window.__workspaceTerminal&&window.__workspaceTerminal.isConnected`)) throw new Error("terminal remontou ao mover entre grupos");
   const session = await ev(`return JSON.parse(localStorage.getItem("qrz.ws.session"))`);
   if (!session?.open?.includes(project.id)) throw new Error("sessão não salva");
-  // Notas: salvar e ler de volta pelo canal.
-  await ev(`await window.workspace.notes.save(${JSON.stringify(project.id)}, "nota do E2E"); return 1`);
+  // Notas: fechar imediatamente após digitar deve concluir a gravação pendente.
+  await ev(`const {useWorkspaceStore}=await import('/stores/useWorkspaceStore.ts');useWorkspaceStore.getState().openPanel(${JSON.stringify(project.id)},'notes');return 1;`);
+  await waitFor(`!!document.querySelector('[data-workspace-panel="notes"] textarea')`, { label: "notas do projeto" });
+  await type(`document.querySelector('[data-workspace-panel="notes"] textarea')`, "nota do E2E");
+  await ev(`const {useWorkspaceStore}=await import('/stores/useWorkspaceStore.ts');useWorkspaceStore.getState().close(${JSON.stringify(project.id)},'notes');return 1;`);
+  await waitFor(`(await window.workspace.notes.get(${JSON.stringify(project.id)})).data.content==='nota do E2E'`, { label: "nota salva ao fechar antes do debounce" });
   const note = await ev(`return (await window.workspace.notes.get(${JSON.stringify(project.id)})).data.content`);
   if (note !== "nota do E2E") throw new Error("nota não salva");
   await ev(`$$("[role=tab]").find((t) => textOf(t).includes(${JSON.stringify(project.name)}))?.querySelector("button[aria-label^='Fechar']")?.click(); return 1;`);
-  return "layout Git salvo, sessão restaurável, terminal e notas ok";
+  return "mesma PTY após preset/movimento; nota salva ao fechar; layout persistido";
+});
+
+await step("Editor no Workspace: edição compartilhada entre painéis e página", async () => {
+  const project = await ev(`return (await window.workspace.projects.list()).data.find((p)=>!p.archivedAt)`);
+  await nav("Workspace");
+  await ev(`const {useWorkspaceStore}=await import('/stores/useWorkspaceStore.ts');const ws=useWorkspaceStore.getState();ws.openProject(${JSON.stringify(project.id)});ws.applyPreset(${JSON.stringify(project.id)},'dev');return 1;`);
+  await waitFor(`$$("[role=treeitem]").some(b=>b.title===${JSON.stringify(path.join(PROJECT, "README.md"))})`, { timeout: 15_000, label: "README na árvore do Workspace" });
+  await ev(`$$("[role=treeitem]").find(b=>b.title===${JSON.stringify(path.join(PROJECT, "README.md"))}).click();return 1;`);
+  await waitFor(`!!document.querySelector('[data-workspace-panel="editor"] .monaco-editor textarea')`, { timeout: 30_000, label: "Monaco dentro do Workspace" });
+  await waitFor(`$$("aside nav button[aria-current=page]").some(b=>textOf(b)==='Workspace')`, { label: "editor não saiu do Workspace" });
+  await ev(`window.__sharedEditor=document.querySelector('[data-shared-editor] .monaco-editor');return 1;`);
+  await ev(`const {monaco}=await import('/lib/monaco.ts');const editor=monaco.editor.getEditors()[0];editor.focus();editor.trigger('keyboard','type',{text:'Edicao compartilhada 2.4 '});return 1;`);
+  await waitFor(`textOf(document.querySelector('[data-shared-editor]')).includes('arquivo não salvo')`, { label: "alteração pendente" });
+  await nav("Editor");
+  if (!await ev(`return document.querySelector('[data-shared-editor] .monaco-editor')===window.__sharedEditor`)) throw new Error("Monaco foi recriado ao mudar de destino");
+  const state = await ev(`const {monaco}=await import('/lib/monaco.ts');const models=monaco.editor.getModels().filter(m=>m.uri.fsPath.endsWith('README.md'));return {count:models.length,content:models[0]?.getValue()};`);
+  if (state.count !== 1 || !state.content.includes('Edicao compartilhada 2.4')) throw new Error("modelo duplicado ou edição perdida");
+  await click("Voltar", `document.querySelector('header.drag-region')`);
+  await waitFor(`$$("aside nav button[aria-current=page]").some(b=>textOf(b)==='Workspace')`, { label: "voltar ao Workspace" });
+  await waitFor(`!!document.querySelector('[data-workspace-panel="editor"] .monaco-editor')`, { label: "editor voltou para o painel" });
+  await click("Salvar", `document.querySelector('[data-shared-editor]')`);
+  await waitFor(`(await window.workspace.files.readForEdit(${JSON.stringify(path.join(PROJECT, "README.md"))})).data.content.includes('Edicao compartilhada 2.4')`, { label: "arquivo salvo pelo mesmo editor" });
+  await shot('workspace-editor');
+  return "um único Monaco/modelo, rascunho preservado e salvo no Workspace";
 });
 
 await step("Arquivos: navegar na pasta autorizada", async () => {
@@ -653,6 +692,10 @@ await step("Arquivos: navegar na pasta autorizada", async () => {
   await waitFor(`$$("[role=treeitem]").some(b=>b.title===${JSON.stringify(path.join(destination, "README.md"))})&&!$$("[role=treeitem]").some(b=>b.title===${JSON.stringify(path.join(PROJECT, "README.md"))})`, { label: "origem e destino atualizados" });
   await click("Recolher tudo");
   if (!await ev(`return $$("[role=treeitem][aria-expanded=true]").length===0`)) throw new Error("árvore não recolhida");
+  await nav("Projetos");
+  await click("Voltar", `document.querySelector('header.drag-region')`);
+  await waitFor(`$$("aside nav button[aria-current=page]").some(b=>textOf(b)==='Arquivos')`, { label: "histórico de Arquivos" });
+  if (!await ev(`return $$("[role=treeitem][aria-expanded=true]").length===0&&textOf(document.querySelector('main')).includes('destino')`)) throw new Error("contexto de Arquivos perdido ao voltar");
   return "árvore, seleção por teclado e permissões ok";
 });
 

@@ -298,43 +298,74 @@ const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", "re
 
 /**
  * Busca por nome dentro dos diretórios autorizados (ou de um deles).
- * Limitada em profundidade, quantidade de resultados e itens visitados, para
- * nunca travar o app em pastas gigantes.
+ * Usa leitura assíncrona em lotes e cede o event loop durante a varredura.
+ * Profundidade, quantidade de resultados e itens visitados continuam limitados.
  */
-export function searchFiles(query: string, root?: string, limit = 50): DirEntry[] {
+export async function searchFiles(query: string, root?: string, limit = 50): Promise<DirEntry[]> {
   const q = query.trim().toLowerCase();
-  if (q.length < 2) return [];
-  const roots = root ? [assertPathAllowedAndExists(root)] : getAllowedDirs().filter((d) => fs.existsSync(d));
+  const resultLimit = Number.isFinite(limit) ? Math.max(0, Math.trunc(limit)) : 50;
+  if (q.length < 2 || resultLimit === 0) return [];
+  const roots = root ? [assertPathAllowedAndExists(root)] : getAllowedDirs();
   const results: DirEntry[] = [];
+  const seenDirectories = new Set<string>();
   let visited = 0;
   const MAX_VISITED = 20_000;
   const MAX_DEPTH = 6;
 
-  const walk = (dir: string, depth: number) => {
-    if (results.length >= limit || visited >= MAX_VISITED || depth > MAX_DEPTH) return;
-    let entries: fs.Dirent[];
+  const authorizedRealPath = async (target: string): Promise<string | null> => {
+    const allowed = getAllowedDirs();
+    if (!allowed.some((allowedRoot) => isWithin(allowedRoot, target))) return null;
     try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
+      const [real, realRoots] = await Promise.all([
+        fs.promises.realpath(target),
+        Promise.all(allowed.map(async (dir) => {
+          try { return await fs.promises.realpath(dir); } catch { return null; }
+        })),
+      ]);
+      const current = getAllowedDirs();
+      if (current.length !== allowed.length || current.some((dir, index) => dir !== allowed[index])) return null;
+      return realRoots.some((allowedRoot) => allowedRoot !== null && isWithin(allowedRoot, real)) ? real : null;
     } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (results.length >= limit || visited >= MAX_VISITED) return;
-      visited++;
-      const full = path.join(dir, entry.name);
-      if (entry.name.toLowerCase().includes(q)) {
-        try {
-          results.push(toEntry(full, fs.statSync(full)));
-        } catch {
-          // ignora itens inacessíveis
-        }
-      }
-      if (entry.isDirectory() && !entry.isSymbolicLink() && !SKIP_DIRS.has(entry.name) && !entry.name.startsWith(".")) {
-        walk(full, depth + 1);
-      }
+      return null;
     }
   };
 
-  for (const r of roots) walk(r, 0);
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (results.length >= resultLimit || visited >= MAX_VISITED || depth > MAX_DEPTH) return;
+    try {
+      // Revalida o destino real de cada pasta; junctions e links descendentes não são seguidos.
+      const real = await authorizedRealPath(dir);
+      if (real === null) return;
+      const identity = process.platform === "win32" ? real.toLowerCase() : real;
+      if (seenDirectories.has(identity)) return;
+      seenDirectories.add(identity);
+      const entries = await fs.promises.opendir(dir);
+      for await (const entry of entries) {
+        if (results.length >= resultLimit || visited >= MAX_VISITED) return;
+        visited++;
+        if (visited % 128 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+        if (entry.isSymbolicLink()) continue;
+        const full = path.join(dir, entry.name);
+        if (entry.name.toLowerCase().includes(q)) {
+          try {
+            const stat = await fs.promises.lstat(full);
+            if (!stat.isSymbolicLink() && await authorizedRealPath(full)) {
+              results.push(toEntry(full, stat));
+            }
+          } catch {
+            // Ignora itens inacessíveis ou cuja autorização mudou durante a busca.
+          }
+        }
+        if (entry.isDirectory() && !SKIP_DIRS.has(entry.name) && !entry.name.startsWith(".")) {
+          const stat = await fs.promises.lstat(full).catch(() => null);
+          if (stat?.isDirectory() && !stat.isSymbolicLink()) await walk(full, depth + 1);
+        }
+      }
+    } catch {
+      // Pastas removidas, protegidas ou desconectadas não interrompem as outras raízes.
+    }
+  };
+
+  for (const r of roots) await walk(r, 0);
   return results;
 }

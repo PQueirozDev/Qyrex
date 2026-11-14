@@ -38,7 +38,7 @@ explorar a interface atual com projetos e dados fictícios. Terminal, monitor,
 integrações e IA são simulados: a demo não lê seu computador nem suas chaves.
 
 O app desktop oferece suporte a **Windows 10 e 11 de 64 bits**. macOS e Linux
-ainda não são suportados. As telas abaixo mostram o código atual da **2.3**;
+ainda não são suportados. As telas abaixo mostram a prévia da **2.4**;
 o download aponta sempre para a última versão publicada nas releases.
 
 ## Telas
@@ -96,8 +96,8 @@ Também tem Escuro, Meia-noite, Areia e Sistema, escolhidos por prévia em
 | | |
 | --- | --- |
 | 🏠 **Início** | Resumo do dia e **Continuar de onde parou** para retomar o Workspace salvo. Em **Organizar**, arraste os widgets ou use as setas, escolha **Compacto/Amplo** e salve; **Cancelar** descarta o rascunho. Escolha quais mostrar em **Personalizar o Início**. Botão **Daily** resume commits e tarefas. |
-| 🧱 **Workspace** | Por projeto: arquivos, terminal, Git, preview, IA, tarefas, notas, processos e monitor em painéis. Divida, arraste abas, maximize, use os layouts Desenvolvimento/Debug/Git/Foco; cada projeto guarda o seu e vários abrem em abas. |
-| 🌐 **Preview** | A aplicação local dentro do app, isolada (só `localhost`, sem acesso às APIs do Qyrex), com desktop/tablet/celular/personalizado, zoom, console e DevTools. |
+| 🧱 **Workspace** | Por projeto: arquivos, editor, terminal, Git, preview, IA, tarefas, notas, processos e monitor em painéis. Divida, arraste abas e troque layouts preservando os painéis mantidos. O Editor compartilha as mesmas abas e alterações da página Editor. Notas guarda rascunhos e conclui gravações ao fechar. |
+| 🌐 **Preview** | A aplicação local dentro do app, isolada (só `localhost`, sem acesso às APIs do Qyrex), com desktop/tablet/celular/personalizado, zoom, console e DevTools. Guarda URL e preferências por projeto, com **Reabrir** explícito. |
 | ▶️ **Processos e Monitor** | Abre no Monitor, com CPU e memória do próprio Qyrex em destaque e os totais do PC como referência. Também acompanha scripts do `package.json` ou comandos confirmados, saída ao vivo, portas e consumo de cada processo iniciado pelo app. |
 | 🦫 **Capivara assistente** | Reage a tarefas, builds e foco; responde perguntas rápidas só com dados locais; pergunta livre à IA só com consentimento. Configurável (posição, mensagens, sons, movimento). |
 | 🧩 **Plugins** | Manifesto JSON declarativo com permissões: links rápidos, modelos de projeto e notas. Nenhum código de terceiro roda. Veja [docs/PLUGINS.md](docs/PLUGINS.md). |
@@ -116,6 +116,7 @@ Também tem Escuro, Meia-noite, Areia e Sistema, escolhidos por prévia em
 | 🎵 **Mini player** | Mostra e controla o que está tocando no Windows (Spotify, navegador etc.), com capa. |
 
 E mais: Command Palette (`Ctrl+K`) com workspace, preview, layouts e links,
+Voltar/Avançar (`Alt+←/→`) e contexto de Arquivos preservado entre páginas,
 atalhos configuráveis, modo compacto, central de notificações, barra de status,
 mensagem de commit sugerida pela IA, CI do GitHub Actions e conferência do `.env`,
 bandeja do sistema, notificações,

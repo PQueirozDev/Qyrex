@@ -148,7 +148,7 @@ interface Clipboard {
   mode: "copy" | "move";
 }
 
-export function FilesPage() {
+export function FilesPage({ visible = true }: { visible?: boolean }) {
   const projects = useProjectsStore((s) => s.projects);
   useEffect(() => { void useProjectsStore.getState().load(); }, []);
   const settings = useSettingsStore((s) => s.settings);
@@ -243,7 +243,7 @@ export function FilesPage() {
 
   // pageParam: "search" foca a busca; um caminho abre a pasta ou mostra o arquivo.
   useEffect(() => {
-    if (!pageParam || roots.length === 0) return;
+    if (!visible || !pageParam || roots.length === 0) return;
     if (pageParam === "search") {
       setTimeout(() => searchRef.current?.focus(), 30);
     } else {
@@ -254,7 +254,7 @@ export function FilesPage() {
       });
     }
     navigate("arquivos");
-  }, [pageParam, roots.length, openDir, revealFile, navigate]);
+  }, [pageParam, roots.length, openDir, revealFile, navigate, visible]);
 
   // Busca por nome (com debounce) no diretório autorizado atual.
   useEffect(() => {

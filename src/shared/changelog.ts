@@ -22,6 +22,26 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.4.0",
+    date: "2026-11-14",
+    title: { pt: "Qyrex 2.4: continue no seu fluxo", en: "Qyrex 2.4: stay in your flow" },
+    sections: [
+      { kind: "new", items: [
+        { pt: "O Editor agora pode ficar no Workspace, junto dos arquivos, terminal e Preview. A página Editor e os painéis compartilham as mesmas abas, modelos e alterações pendentes.", en: "The Editor can now live in the Workspace alongside files, terminal and Preview. The Editor page and panels share the same tabs, models and pending changes." },
+        { pt: "Voltar e Avançar no cabeçalho, com Alt+setas. Arquivos preserva a pasta, a busca, a seleção e os ramos abertos ao navegar para outra página.", en: "Back and Forward in the header, with Alt+arrows. Files preserves the folder, search, selection and expanded branches when navigating to another page." },
+      ] },
+      { kind: "improved", items: [
+        { pt: "Reorganizar, dividir ou trocar layouts mantém o terminal e os painéis que continuam abertos. O terminal do Workspace respeita o shell escolhido nas configurações.", en: "Rearranging, splitting or switching layouts preserves the terminal and panels that remain open. The Workspace terminal respects the shell selected in settings." },
+        { pt: "O Preview guarda a última URL e as preferências por projeto, com ação explícita para reabrir a página local.", en: "Preview remembers the last URL and preferences per project, with an explicit action to reopen the local page." },
+        { pt: "Site preserva a composição Onsen anterior, com paisagem em pixel art animada e reativa ao cursor, capturas ampliáveis e demonstração contextual por recurso.", en: "The website keeps its previous Onsen composition, with an animated pixel art landscape that responds to the cursor, expandable screenshots and contextual demos for each feature." },
+      ] },
+      { kind: "fixed", items: [
+        { pt: "Notas preserva o rascunho e conclui gravações pendentes ao fechar o painel. Respostas antigas de busca não substituem a consulta atual.", en: "Notes preserves drafts and completes pending saves when closing the panel. Older search responses no longer replace the current query." },
+        { pt: "O terminal diferencia ausência de saída recente de conclusão do comando e libera registros de sessões encerradas.", en: "The terminal distinguishes a lack of recent output from command completion and releases records for ended sessions." },
+      ] },
+    ],
+  },
+  {
     version: "2.3.0",
     date: "2026-11-13",
     title: { pt: "Qyrex 2.3: seu espaço, do seu jeito", en: "Qyrex 2.3: your space, your way" },

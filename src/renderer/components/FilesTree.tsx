@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/Button";
 type DirectoryState = { status: "loading"; entries?: DirEntry[] } | { status: "ready"; entries: DirEntry[] } | { status: "error"; message: string; entries?: DirEntry[] };
 
 interface FilesTreeProps {
+  compact?: boolean;
   roots: string[];
   currentPath: string | null;
   selectedPath: string | null;
@@ -21,7 +22,7 @@ interface FilesTreeProps {
 }
 
 /** Árvore da navegação: mantém só as pastas visitadas; todos os acessos passam pela API autorizada. */
-export function FilesTree({ roots, currentPath, selectedPath, refreshKey, refreshPaths, onOpenDirectory, onOpenFile }: FilesTreeProps) {
+export function FilesTree({ compact = false, roots, currentPath, selectedPath, refreshKey, refreshPaths, onOpenDirectory, onOpenFile }: FilesTreeProps) {
   const treeRoots = useMemo(() => compactFileRoots(roots), [roots]);
   const rootEntries = useMemo<DirEntry[]>(() => treeRoots.map((path) => ({ path, name: basename(path) || path, isDirectory: true, size: 0, modifiedAt: "" })), [treeRoots]);
   const [directories, setDirectories] = useState<Record<string, DirectoryState>>({});
@@ -121,7 +122,7 @@ export function FilesTree({ roots, currentPath, selectedPath, refreshKey, refres
   };
 
   return (
-    <aside className="flex max-h-64 min-h-40 min-w-0 flex-col overflow-hidden rounded-xl border border-border-subtle bg-bg-card md:sticky md:top-0 md:max-h-[calc(100dvh-14rem)] md:min-h-[280px]" aria-label={tr("Explorar pastas")}>
+    <aside className={cn("flex min-w-0 flex-col overflow-hidden", compact ? "h-full min-h-0 bg-transparent" : "max-h-64 min-h-40 rounded-xl border border-border-subtle bg-bg-card md:sticky md:top-0 md:max-h-[calc(100dvh-14rem)] md:min-h-[280px]")} aria-label={tr("Explorar pastas")}>
       <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
         <span className="text-xs font-medium text-text">{tr("Explorar pastas")}</span>
         <Button size="icon-sm" variant="ghost" title={tr("Recolher tudo")} aria-label={tr("Recolher tudo")} onClick={() => { setExpanded(new Set()); setFocused(rootEntries[0] ? filePathKey(rootEntries[0].path) : null); }}>

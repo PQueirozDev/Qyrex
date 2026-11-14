@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import { CheckSquare, Code2, Command, File, Folder, Plus, Search, WifiOff, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, CheckSquare, Code2, Command, File, Folder, Plus, Search, WifiOff, X } from "lucide-react";
 import type { SearchResults } from "@shared/types";
-import { attempt } from "@/lib/api";
-import { useUIStore, type Page } from "@/stores/useUIStore";
+import { errorMessage } from "@/lib/api";
+import { LatestRequest } from "@/lib/latestRequest";
+import { toast, useUIStore, type Page } from "@/stores/useUIStore";
 import { Button } from "@/components/ui/Button";
 import { FocusHeaderButton } from "@/components/Focus";
 import { NotificationCenter } from "@/components/NotificationCenter";
@@ -31,6 +32,7 @@ function ResultRow({ icon: Icon, label, hint, onClick }: { icon: typeof File; la
 
 /** Barra superior: busca global com resultados por categoria, status offline e atalhos. */
 export function Header() {
+  const navigation = useUIStore((state) => state.navigation);
   const online = useUIStore((s) => s.online);
   const navigate = useUIStore((s) => s.navigate);
   const setPaletteOpen = useUIStore((s) => s.setPaletteOpen);
@@ -41,31 +43,53 @@ export function Header() {
   const [loading, setLoading] = useState(false);
   const [focused, setFocused] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
+  const latestSearch = useRef(new LatestRequest()).current;
+
+  const closeSearch = useCallback(() => {
+    latestSearch.invalidate();
+    setFocused(false);
+    setResults(null);
+    setLoading(false);
+  }, [latestSearch]);
+
+  const changeQuery = (value: string) => {
+    latestSearch.invalidate();
+    setResults(null);
+    setQuery(value);
+    if (value.trim().length < 2) setLoading(false);
+  };
 
   useEffect(() => {
-    if (query.trim().length < 2) {
-      setResults(null);
+    setResults(null);
+    if (!focused || query.trim().length < 2) {
+      latestSearch.invalidate();
+      setLoading(false);
       return;
     }
     setLoading(true);
-    const t = setTimeout(async () => {
-      const data = await attempt(window.workspace.search.global(query.trim()));
-      setResults(data ?? null);
-      setLoading(false);
+    const t = setTimeout(() => {
+      void latestSearch.run(() => window.workspace.search.global(query.trim()), (response) => {
+        setResults(response.ok ? response.data : null);
+        if (!response.ok) toast.error(response.error);
+        setLoading(false);
+      }, (error) => {
+        toast.error(errorMessage(error));
+        setLoading(false);
+      });
     }, 200);
-    return () => clearTimeout(t);
-  }, [query]);
+    return () => { clearTimeout(t); latestSearch.invalidate(); };
+  }, [query, focused, latestSearch]);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      if (!boxRef.current?.contains(e.target as Node)) setFocused(false);
+      if (!boxRef.current?.contains(e.target as Node)) closeSearch();
     };
     window.addEventListener("mousedown", onDown);
     return () => window.removeEventListener("mousedown", onDown);
-  }, []);
+  }, [closeSearch]);
 
   const go = (page: Page, param?: string) => {
-    setFocused(false);
+    closeSearch();
     setQuery("");
     navigate(page, param);
   };
@@ -77,7 +101,11 @@ export function Header() {
 
   return (
     <header className="drag-region titlebar-safe flex h-12 shrink-0 items-center gap-3 border-b border-border-subtle pl-5">
-      <div ref={boxRef} className="no-drag relative w-full min-w-0 max-w-md">
+      <div className="no-drag flex shrink-0 gap-0.5" aria-label={tr("Histórico de navegação")}>
+        <Button size="icon-sm" variant="ghost" disabled={navigation.index === 0} onClick={() => useUIStore.getState().goBack()} title={tr("Voltar (Alt+←)")} aria-label={tr("Voltar")}><ArrowLeft size={15} /></Button>
+        <Button size="icon-sm" variant="ghost" disabled={navigation.index >= navigation.entries.length - 1} onClick={() => useUIStore.getState().goForward()} title={tr("Avançar (Alt+→)")} aria-label={tr("Avançar")}><ArrowRight size={15} /></Button>
+      </div>
+      <div ref={boxRef} className="no-drag relative w-full min-w-0 max-w-md" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeSearch(); }}>
         <div
           className={cn(
             "flex items-center gap-2 rounded-lg border bg-bg-elevated px-2.5 py-1.5 transition-colors",
@@ -87,14 +115,14 @@ export function Header() {
           <Search size={14} className="text-text-faint" />
           <input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => changeQuery(e.target.value)}
             onFocus={() => setFocused(true)}
-            onKeyDown={(e) => e.key === "Escape" && (setQuery(""), (e.target as HTMLInputElement).blur())}
+            onKeyDown={(e) => { if (e.key === "Escape") { closeSearch(); setQuery(""); (e.target as HTMLInputElement).blur(); } }}
             placeholder={tr("Buscar projetos, tarefas, arquivos...")}
             className="w-full bg-transparent text-[13px] text-text placeholder:text-text-faint focus:outline-none"
           />
           {loading ? <Spinner className="h-3.5 w-3.5" /> : query && (
-            <button onClick={() => setQuery("")} className="text-text-faint hover:text-text" aria-label={tr("Limpar")}>
+            <button onClick={() => changeQuery("")} className="text-text-faint hover:text-text" aria-label={tr("Limpar")}>
               <X size={13} />
             </button>
           )}

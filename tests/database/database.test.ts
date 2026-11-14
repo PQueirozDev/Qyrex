@@ -176,13 +176,13 @@ describe("projetos", () => {
 });
 
 describe("tarefas", () => {
-  it("busca trata % e _ como texto literal", () => {
+  it("busca trata % e _ como texto literal", async () => {
     tasks.createTask({ title: "Cobertura de 100% nos testes" });
     tasks.createTask({ title: "Migrar config_antiga" });
     tasks.createTask({ title: "Revisar PR" });
-    expect(globalSearch("100%").tasks.map((t) => t.title)).toEqual(["Cobertura de 100% nos testes"]);
-    expect(globalSearch("g_a").tasks.map((t) => t.title)).toEqual(["Migrar config_antiga"]);
-    expect(globalSearch("%%").tasks).toHaveLength(0);
+    expect((await globalSearch("100%")).tasks.map((t) => t.title)).toEqual(["Cobertura de 100% nos testes"]);
+    expect((await globalSearch("g_a")).tasks.map((t) => t.title)).toEqual(["Migrar config_antiga"]);
+    expect((await globalSearch("%%")).tasks).toHaveLength(0);
   });
 });
 
@@ -207,19 +207,19 @@ describe("agenda", () => {
 });
 
 describe("busca global", () => {
-  it("encontra itens em todas as categorias", () => {
+  it("encontra itens em todas as categorias", async () => {
     fs.mkdirSync(path.join(dir, "aquecedores-site"));
     fs.writeFileSync(path.join(dir, "aquecedores-site", "logo-aquecedores.png"), "x");
     projects.createProject({ name: "Aquecedores Fortes", localPath: path.join(dir, "aquecedores-site") });
     tasks.createTask({ title: "Logo nova dos aquecedores" });
 
-    const r = globalSearch("aquecedores");
+    const r = await globalSearch("aquecedores");
     expect(r.projects).toHaveLength(1);
     expect(r.tasks).toHaveLength(1);
     expect(r.files.map((f) => f.name)).toEqual(expect.arrayContaining(["aquecedores-site", "logo-aquecedores.png"]));
   });
 
-  it("ignora consultas curtas demais", () => {
-    expect(globalSearch("a").projects).toEqual([]);
+  it("ignora consultas curtas demais", async () => {
+    expect((await globalSearch("a")).projects).toEqual([]);
   });
 });

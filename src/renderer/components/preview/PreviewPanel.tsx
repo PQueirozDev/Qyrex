@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -22,51 +22,29 @@ import { Badge, EmptyState, ProjectIcon } from "@/components/ui/primitives";
 import { attempt } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { tr, trn } from "@/lib/i18n";
+import { createPreviewPreferencesStore, createPreviewStageOwnership, localPreviewUrl, PREVIEW_ZOOMS, previewPreferencesKey, type PreviewDevice, type PreviewPreferences, type PreviewZoom } from "@/lib/previewPreferences";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useRunnerStore } from "@/stores/useRunnerStore";
 import { toast, useUIStore } from "@/stores/useUIStore";
 
-type Device = "auto" | "desktop" | "tablet" | "phone" | "custom";
-const DEVICE_SIZE: Record<Exclude<Device, "auto" | "custom">, [number, number]> = {
+const DEVICE_SIZE: Record<Exclude<PreviewDevice, "auto" | "custom">, [number, number]> = {
   desktop: [1440, 900],
   tablet: [820, 1180],
   phone: [390, 844],
 };
-const ZOOMS = ["fit", "0.5", "0.75", "1", "1.25", "1.5"] as const;
-type Zoom = (typeof ZOOMS)[number];
-
-const PREFS_KEY = "qrz.preview";
-interface Prefs {
-  device: Device;
-  custom: [number, number];
-  rotated: boolean;
-  zoom: Zoom;
-  lastUrl: string | null;
+const stageOwnership = createPreviewStageOwnership();
+const preferencesStore = createPreviewPreferencesStore();
+let sessionScope: string | null = null;
+let openSequence = 0;
+let pendingOpen: number | null = null;
+const scopeListeners = new Set<() => void>();
+const subscribeScope = (listener: () => void) => { scopeListeners.add(listener); return () => { scopeListeners.delete(listener); }; };
+const getSessionScope = () => sessionScope;
+function claimSessionScope(scope: string | null) {
+  if (sessionScope === scope) return;
+  sessionScope = scope;
+  scopeListeners.forEach((listener) => listener());
 }
-function readPrefs(): Prefs {
-  const base: Prefs = { device: "auto", custom: [1024, 768], rotated: false, zoom: "fit", lastUrl: null };
-  try {
-    return { ...base, ...(JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") as Partial<Prefs>) };
-  } catch {
-    return base;
-  }
-}
-function writePrefs(p: Prefs) {
-  try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify(p));
-  } catch {
-    // sem storage: vale só nesta sessão
-  }
-}
-
-const isLocal = (raw: string) => {
-  try {
-    const u = new URL(raw);
-    return (u.protocol === "http:" || u.protocol === "https:") && /^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/i.test(u.hostname);
-  } catch {
-    return false;
-  }
-};
 
 /** Algum diálogo, menu, drawer ou a paleta está aberto: a view nativa ficaria por cima dele. */
 const overlayOpen = () => Boolean(document.querySelector('[role="dialog"], [data-overlay]'));
@@ -75,17 +53,22 @@ const overlayOpen = () => Boolean(document.querySelector('[role="dialog"], [data
  * Área nativa do preview: mede onde o "palco" está na janela e manda o main
  * desenhar a página ali. Some (null) quando a área some, a aba esconde ou um overlay abre.
  */
-function PreviewStage({ visible, size, zoom }: { visible: boolean; size: [number, number] | null; zoom: Zoom }) {
+function PreviewStage({ visible, size, zoom }: { visible: boolean; size: [number, number] | null; zoom: PreviewZoom }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
+  const refreshRef = useRef<(() => void) | null>(null);
+  const draggingRef = useRef(false);
   const [stage, setStage] = useState({ w: 0, h: 0 });
 
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setStage({ w: el.clientWidth, h: el.clientHeight }));
+    const measure = () => setStage({ w: el.clientWidth, h: el.clientHeight });
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    return () => ro.disconnect();
+    window.addEventListener("qyrex:workspace-layout", measure);
+    measure();
+    return () => { ro.disconnect(); window.removeEventListener("qyrex:workspace-layout", measure); };
   }, []);
 
   // Escala do aparelho para caber no palco; o zoom da página compensa para manter a largura lógica.
@@ -96,19 +79,24 @@ function PreviewStage({ visible, size, zoom }: { visible: boolean; size: [number
     const scale = Math.max(0.1, userZoom === null ? fit : Math.min(userZoom, fit));
     return { frameW: Math.round(size[0] * scale), frameH: Math.round(size[1] * scale), factor: scale };
   }, [size, stage, zoom]);
+  const factorRef = useRef(factor);
+  factorRef.current = factor;
 
+  // Apenas o palco visível posiciona a view compartilhada; um cleanup antigo não pode esconder o novo.
   useEffect(() => {
-    void window.workspace.preview.setZoom(factor);
-  }, [factor]);
-
-  // Acompanha a posição (a barra lateral recolher move o palco sem mudar o tamanho).
-  useEffect(() => {
+    if (!visible) return;
+    const token = Symbol("preview-stage");
+    stageOwnership.claim(token);
     let last = "";
-    let raf = 0;
+    let lastZoom: number | null = null;
+    let timer = 0;
+    let frameRequest = 0;
     const tick = () => {
+      window.clearTimeout(timer);
+      if (!stageOwnership.owns(token)) return;
       const frame = frameRef.current;
       let bounds: { x: number; y: number; width: number; height: number } | null = null;
-      if (visible && frame && document.visibilityState === "visible" && !overlayOpen()) {
+      if (frame && !draggingRef.current && document.visibilityState === "visible" && !overlayOpen()) {
         const r = frame.getBoundingClientRect();
         if (r.width > 1 && r.height > 1) bounds = { x: r.left, y: r.top, width: r.width, height: r.height };
       }
@@ -117,14 +105,39 @@ function PreviewStage({ visible, size, zoom }: { visible: boolean; size: [number
         last = key;
         void window.workspace.preview.setBounds(bounds);
       }
-      raf = window.setTimeout(tick, 120);
+      if (bounds && lastZoom !== factorRef.current) {
+        lastZoom = factorRef.current;
+        void window.workspace.preview.setZoom(lastZoom);
+      }
+      timer = window.setTimeout(tick, 120);
     };
+    const relocated = () => {
+      // Workspace oculta a view antes de mover o host, mesmo quando o slot novo
+      // termina nas mesmas coordenadas. Reenvie os bounds para torná-la visível.
+      last = "";
+      tick();
+      window.cancelAnimationFrame(frameRequest);
+      frameRequest = window.requestAnimationFrame(tick);
+    };
+    const onDrag = (event: Event) => { draggingRef.current = Boolean((event as CustomEvent<boolean>).detail); tick(); };
+    refreshRef.current = tick;
+    window.addEventListener("qyrex:workspace-layout", relocated);
+    window.addEventListener("qyrex:workspace-drag", onDrag);
+    document.addEventListener("visibilitychange", tick);
     tick();
     return () => {
-      window.clearTimeout(raf);
-      void window.workspace.preview.setBounds(null);
+      window.clearTimeout(timer);
+      window.cancelAnimationFrame(frameRequest);
+      window.removeEventListener("qyrex:workspace-layout", relocated);
+      window.removeEventListener("qyrex:workspace-drag", onDrag);
+      document.removeEventListener("visibilitychange", tick);
+      refreshRef.current = null;
+      draggingRef.current = false;
+      if (stageOwnership.release(token)) void window.workspace.preview.setBounds(null);
     };
   }, [visible]);
+
+  useEffect(() => { refreshRef.current?.(); }, [factor, frameW, frameH]);
 
   return (
     <div ref={stageRef} className={cn("relative flex min-h-0 flex-1 items-center justify-center overflow-hidden", size && "bg-[repeating-conic-gradient(rgb(var(--bg-hover))_0_25%,transparent_0_50%)] bg-[length:16px_16px]")}>
@@ -165,7 +178,7 @@ function ConsoleView({ entries, onClear }: { entries: PreviewConsoleEntry[]; onC
 }
 
 /** Escolhe um servidor do runner (ou um script para subir) quando nada está aberto. */
-function StartPicker({ servers, onOpen, projectId }: { servers: RunnerProcess[]; onOpen: (url: string) => void; projectId?: string | null }) {
+function StartPicker({ servers, onOpen, projectId, lastUrl }: { servers: RunnerProcess[]; onOpen: (url: string) => void; projectId?: string | null; lastUrl: string | null }) {
   const projects = useProjectsStore((s) => s.projects);
   const { runScript } = useRunnerStore();
   const [scripts, setScripts] = useState<{ pm: string; list: { name: string; command: string }[] } | null>(null);
@@ -183,6 +196,15 @@ function StartPicker({ servers, onOpen, projectId }: { servers: RunnerProcess[];
     <div className="flex flex-1 items-center justify-center p-6">
       <div className="w-full max-w-md space-y-4">
         <EmptyState mascot title={tr("Nenhuma página aberta")} description={tr("Abra um servidor que já está rodando ou suba o servidor de dev de um projeto.")} className="py-2" />
+        {lastUrl && (
+          <div className="flex items-center gap-3 rounded-lg border border-border-subtle bg-bg-elevated px-3 py-2.5">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-medium text-text">{projectId ? tr("Última página deste projeto") : tr("Última página")}</p>
+              <p className="mt-0.5 truncate font-mono text-[11px] text-text-muted" title={lastUrl}>{lastUrl}</p>
+            </div>
+            <Button size="sm" variant="secondary" onClick={() => onOpen(lastUrl)}><RotateCw size={12} />{tr("Reabrir")}</Button>
+          </div>
+        )}
         {servers.length > 0 && (
           <div>
             <p className="section-title mb-1.5">{tr("Servidores rodando")}</p>
@@ -236,81 +258,93 @@ export function PreviewPanel({ visible, projectId, compact = false }: { visible:
   const [state, setState] = useState<PreviewState | null>(null);
   const [consoleEntries, setConsoleEntries] = useState<PreviewConsoleEntry[]>([]);
   const [showConsole, setShowConsole] = useState(false);
-  const [prefs, setPrefsState] = useState<Prefs>(readPrefs);
+  const scope = previewPreferencesKey(projectId);
+  const activeScope = useSyncExternalStore(subscribeScope, getSessionScope);
+  const getPreferences = useCallback(() => preferencesStore.get(projectId), [projectId]);
+  const prefs = useSyncExternalStore(preferencesStore.subscribe, getPreferences);
+  // A view nativa é única: outro projeto oferece Reabrir, sem navegar ao trocar de aba.
+  const displayState = !projectId || activeScope === scope ? state : null;
   const [address, setAddress] = useState("");
   const { processes, init, select } = useRunnerStore();
   const navigate = useUIStore((s) => s.navigate);
   const { loaded, load } = useProjectsStore();
 
-  const setPrefs = (patch: Partial<Prefs>) =>
-    setPrefsState((p) => {
-      const next = { ...p, ...patch };
-      writePrefs(next);
-      return next;
-    });
+  const setPrefs = useCallback((patch: Partial<PreviewPreferences>) => {
+    preferencesStore.update(projectId, patch);
+  }, [projectId]);
 
   useEffect(() => {
     init();
     if (!loaded) void load();
-    void attempt(window.workspace.preview.state()).then((s) => s && setState(s));
+    let alive = true;
+    let receivedState = false;
+    void attempt(window.workspace.preview.state()).then((s) => { if (alive && !receivedState && s) setState(s); });
     void attempt(window.workspace.preview.console()).then((c) => c && setConsoleEntries(c));
-    const offState = window.workspace.preview.onState(setState);
+    const offState = window.workspace.preview.onState((next) => {
+      receivedState = true;
+      if (!next.open) claimSessionScope(null);
+      setState(next);
+    });
     const offConsole = window.workspace.preview.onConsole((e) => setConsoleEntries((list) => [...list.slice(-299), e]));
     return () => {
+      alive = false;
       offState();
       offConsole();
     };
   }, [init, load, loaded]);
 
   useEffect(() => {
-    if (state?.url) setAddress(state.url);
-  }, [state?.url]);
+    setAddress(displayState?.url ?? prefs.lastUrl ?? "");
+  }, [displayState?.url, prefs.lastUrl, scope]);
+
+  // Inclui navegação interna/redirect local somente no contexto que abriu a sessão.
+  useEffect(() => {
+    if (!visible || activeScope !== scope || pendingOpen !== null) return;
+    const url = localPreviewUrl(displayState?.url);
+    if (url && url !== prefs.lastUrl) setPrefs({ lastUrl: url });
+  }, [visible, activeScope, scope, displayState?.url, prefs.lastUrl, setPrefs]);
 
   const servers = processes.filter((p) => p.status === "running" && p.urls.length > 0 && (!projectId || p.projectId === projectId));
   // O servidor do runner que serve a página aberta (para logs e status).
-  const server = state?.url ? processes.find((p) => p.urls.some((u) => state.url!.startsWith(u.replace(/\/$/, "")))) : undefined;
-  const errors = consoleEntries.filter((e) => e.level === "error").length;
+  const server = displayState?.url ? processes.find((p) => p.urls.some((u) => displayState.url!.startsWith(u.replace(/\/$/, "")))) : undefined;
+  const entries = displayState?.open ? consoleEntries : [];
+  const errors = entries.filter((e) => e.level === "error").length;
 
   const open = async (url: string) => {
-    const target = /^https?:\/\//.test(url) ? url : `http://${url}`;
-    if (!isLocal(target)) {
+    const target = localPreviewUrl(/^https?:\/\//i.test(url) ? url : `http://${url}`);
+    if (!target) {
       toast.error(tr("O preview só abre endereços locais (localhost)."));
       return;
     }
+    const previousScope = getSessionScope();
+    const request = ++openSequence;
+    pendingOpen = request;
+    claimSessionScope(scope);
     setConsoleEntries([]);
     const s = await attempt(window.workspace.preview.open(target));
+    if (request !== openSequence) return;
+    pendingOpen = null;
     if (s) {
       setState(s);
-      setPrefs({ lastUrl: target });
-    }
+      setPrefs({ lastUrl: localPreviewUrl(s.url) ?? target });
+    } else claimSessionScope(previousScope);
   };
-
-  // Quando um servidor novo anuncia o endereço e nada está aberto, abre sozinho uma vez
-  // (só carrega a página; nada roda). Fechar o preview não faz ele reabrir.
-  const autoOpened = useRef(new Set<string>());
-  useEffect(() => {
-    if (!state || state.open) return;
-    const fresh = servers.find((s) => !autoOpened.current.has(s.id) && s.urls[0]);
-    servers.forEach((s) => autoOpened.current.add(s.id));
-    if (fresh && servers.length === 1) void open(fresh.urls[0]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [servers.map((s) => s.id + s.urls.length).join(), state?.open]);
 
   const size: [number, number] | null =
     prefs.device === "auto" ? null : prefs.device === "custom" ? prefs.custom : DEVICE_SIZE[prefs.device];
   const finalSize = size && prefs.rotated ? ([size[1], size[0]] as [number, number]) : size;
 
   const copy = async () => {
-    if (!state?.url) return;
+    if (!displayState?.url) return;
     try {
-      await navigator.clipboard.writeText(state.url);
+      await navigator.clipboard.writeText(displayState.url);
       toast.success(tr("Endereço copiado"));
     } catch {
       toast.error(tr("Não foi possível copiar."));
     }
   };
 
-  const deviceBtn = (d: Device, Icon: typeof Monitor, label: string) => (
+  const deviceBtn = (d: PreviewDevice, Icon: typeof Monitor, label: string) => (
     <Button size="icon-sm" variant="ghost" className={cn(prefs.device === d && "bg-bg-hover text-accent")} onClick={() => setPrefs({ device: d })} title={label} aria-label={label} aria-pressed={prefs.device === d}>
       <Icon size={13} />
     </Button>
@@ -319,14 +353,14 @@ export function PreviewPanel({ visible, projectId, compact = false }: { visible:
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-1 border-b border-border-subtle px-2 py-1.5">
-        <Button size="icon-sm" variant="ghost" disabled={!state?.canGoBack} onClick={() => void attempt(window.workspace.preview.back())} aria-label={tr("Voltar")} title={tr("Voltar")}>
+        <Button size="icon-sm" variant="ghost" disabled={!displayState?.canGoBack} onClick={() => void attempt(window.workspace.preview.back())} aria-label={tr("Voltar")} title={tr("Voltar")}>
           <ArrowLeft size={13} />
         </Button>
-        <Button size="icon-sm" variant="ghost" disabled={!state?.canGoForward} onClick={() => void attempt(window.workspace.preview.forward())} aria-label={tr("Avançar")} title={tr("Avançar")}>
+        <Button size="icon-sm" variant="ghost" disabled={!displayState?.canGoForward} onClick={() => void attempt(window.workspace.preview.forward())} aria-label={tr("Avançar")} title={tr("Avançar")}>
           <ArrowRight size={13} />
         </Button>
-        <Button size="icon-sm" variant="ghost" disabled={!state?.open} onClick={() => void attempt(window.workspace.preview.reload())} aria-label={tr("Recarregar")} title={tr("Recarregar")}>
-          <RefreshCw size={13} className={cn(state?.loading && "animate-spin")} />
+        <Button size="icon-sm" variant="ghost" disabled={!displayState?.open} onClick={() => void attempt(window.workspace.preview.reload())} aria-label={tr("Recarregar")} title={tr("Recarregar")}>
+          <RefreshCw size={13} className={cn(displayState?.loading && "animate-spin")} />
         </Button>
         <form
           className="flex min-w-[160px] flex-1 items-center gap-1.5 rounded-md border border-border-subtle bg-bg px-2 py-0.5"
@@ -345,14 +379,14 @@ export function PreviewPanel({ visible, projectId, compact = false }: { visible:
             aria-label={tr("Endereço")}
           />
         </form>
-        <Button size="icon-sm" variant="ghost" disabled={!state?.url} onClick={() => void copy()} aria-label={tr("Copiar endereço")} title={tr("Copiar endereço")}>
+        <Button size="icon-sm" variant="ghost" disabled={!displayState?.url} onClick={() => void copy()} aria-label={tr("Copiar endereço")} title={tr("Copiar endereço")}>
           <Copy size={12} />
         </Button>
         <Button
           size="icon-sm"
           variant="ghost"
-          disabled={!state?.url}
-          onClick={() => state?.url && void attempt(window.workspace.system.openExternalUrl(state.url))}
+          disabled={!displayState?.url}
+          onClick={() => displayState?.url && void attempt(window.workspace.system.openExternalUrl(displayState.url))}
           aria-label={tr("Abrir no navegador")}
           title={tr("Abrir no navegador")}
         >
@@ -389,8 +423,8 @@ export function PreviewPanel({ visible, projectId, compact = false }: { visible:
             <RotateCw size={12} />
           </Button>
         )}
-        <select className="input w-auto py-0.5 pr-6 text-[11px]" value={prefs.zoom} onChange={(e) => setPrefs({ zoom: e.target.value as Zoom })} aria-label={tr("Zoom")}>
-          {ZOOMS.map((z) => (
+        <select className="input w-auto py-0.5 pr-6 text-[11px]" value={prefs.zoom} onChange={(e) => setPrefs({ zoom: e.target.value as PreviewZoom })} aria-label={tr("Zoom")}>
+          {PREVIEW_ZOOMS.map((z) => (
             <option key={z} value={z}>
               {z === "fit" ? tr("Ajustar") : `${Math.round(Number(z) * 100)}%`}
             </option>
@@ -406,17 +440,17 @@ export function PreviewPanel({ visible, projectId, compact = false }: { visible:
           <Bug size={12} />
           {errors > 0 && <Badge tone="danger">{errors}</Badge>}
         </Button>
-        <Button size="icon-sm" variant="ghost" disabled={!state?.open} onClick={() => void attempt(window.workspace.preview.devtools())} aria-label={tr("DevTools da página")} title={tr("DevTools da página")}>
+        <Button size="icon-sm" variant="ghost" disabled={!displayState?.open} onClick={() => void attempt(window.workspace.preview.devtools())} aria-label={tr("DevTools da página")} title={tr("DevTools da página")}>
           <TerminalIcon size={12} />
         </Button>
-        {state?.open && (
+        {displayState?.open && (
           <Button size="icon-sm" variant="ghost" onClick={() => void attempt(window.workspace.preview.close())} aria-label={tr("Fechar preview")} title={tr("Fechar preview")}>
             <X size={13} />
           </Button>
         )}
       </div>
 
-      {(server || state?.error) && (
+      {(server || displayState?.error) && (
         <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle px-3 py-1 text-[11px]">
           {server && (
             <button
@@ -432,7 +466,7 @@ export function PreviewPanel({ visible, projectId, compact = false }: { visible:
               <span className={cn("h-1.5 w-1.5 rounded-full", server.status === "running" ? "bg-success" : "bg-danger")} />
             </button>
           )}
-          {state?.error && <span className="truncate text-danger">{state.error}</span>}
+          {displayState?.error && <span className="truncate text-danger">{displayState.error}</span>}
           {servers.length > 1 && (
             <span className="ml-auto flex items-center gap-1 text-text-faint">
               {trn(servers.length, "{n} servidor", "{n} servidores")}:
@@ -446,14 +480,14 @@ export function PreviewPanel({ visible, projectId, compact = false }: { visible:
         </div>
       )}
 
-      {state?.open ? (
+      {displayState?.open ? (
         <PreviewStage visible={visible} size={finalSize} zoom={prefs.zoom} />
       ) : (
-        <StartPicker servers={servers} onOpen={(u) => void open(u)} projectId={projectId} />
+        <StartPicker key={scope} servers={servers} onOpen={(u) => void open(u)} projectId={projectId} lastUrl={prefs.lastUrl} />
       )}
       {showConsole && (
         <ConsoleView
-          entries={consoleEntries}
+          entries={entries}
           onClear={() => {
             setConsoleEntries([]);
             void window.workspace.preview.clearConsole();

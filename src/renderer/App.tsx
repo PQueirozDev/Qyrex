@@ -17,6 +17,7 @@ import { applyTheme, useSettingsStore } from "@/stores/useSettingsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { UpdateBanner, WhatsNewDialog } from "@/components/UpdateBanner";
 import { syncLanguage } from "@/lib/i18n";
+import { EditorSlot, SharedEditor } from "@/components/workspace/EditorDock";
 
 // Páginas carregadas sob demanda: o app abre rápido e só paga o custo de
 // markdown/highlight (IA) ou xterm (Terminal) quando a página é usada.
@@ -36,7 +37,6 @@ const WorkspacePage = lazy(() => import("@/pages/WorkspacePage").then((m) => ({ 
 const PluginsPage = lazy(() => import("@/pages/PluginsPage").then((m) => ({ default: m.PluginsPage })));
 const PreviewPage = lazy(() => import("@/pages/PreviewPage").then((m) => ({ default: m.PreviewPage })));
 const ToolsPage = lazy(() => import("@/pages/ToolsPage").then((m) => ({ default: m.ToolsPage })));
-const EditorPage = lazy(() => import("@/pages/EditorPage").then((m) => ({ default: m.EditorPage })));
 
 function PageView({ page }: { page: Page }) {
   switch (page) {
@@ -47,6 +47,7 @@ function PageView({ page }: { page: Page }) {
     case "terminal":
     case "editor":
     case "workspace":
+    case "arquivos":
       return null; // ficam sempre montados (ver PersistentPage): shells e edições não salvas sobrevivem à troca de página
     case "tarefas":
       return <Tasks />;
@@ -60,8 +61,6 @@ function PageView({ page }: { page: Page }) {
       return <PreviewPage />;
     case "plugins":
       return <PluginsPage />;
-    case "arquivos":
-      return <FilesPage />;
     case "configuracoes":
       return <Settings />;
     case "ia":
@@ -154,6 +153,11 @@ export function App() {
     function onKeyDown(e: KeyboardEvent) {
       // Teclas já tratadas por outro componente (ex.: atalhos do editor de código) não disparam os globais.
       if (e.defaultPrevented) return;
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        if (e.key === "ArrowLeft") useUIStore.getState().goBack(); else useUIStore.getState().goForward();
+        return;
+      }
       const action = actionFor(useUIStore.getState().shortcuts, comboOf(e));
       if (!action) return;
       e.preventDefault();
@@ -229,7 +233,7 @@ export function App() {
         {!terminalOnly && <Header />}
         <UpdateBanner />
         <main className={fullBleed ? "min-h-0 flex-1 overflow-hidden" : "app-ambient flex-1 overflow-y-auto"}>
-          {page !== "terminal" && page !== "editor" && page !== "workspace" && (
+          {page !== "terminal" && page !== "editor" && page !== "workspace" && page !== "arquivos" && (
             <div key={page} className={fullBleed ? "h-full animate-page-in" : "mx-auto max-w-[1400px] animate-page-in px-7 py-6"}>
               <Suspense
                 fallback={
@@ -243,13 +247,15 @@ export function App() {
             </div>
           )}
           <PersistentPage visible={page === "terminal"}>{(visible) => <TerminalPage visible={visible} />}</PersistentPage>
-          <PersistentPage visible={page === "editor"}>{(visible) => <EditorPage visible={visible} />}</PersistentPage>
+          <PersistentPage visible={page === "editor"}>{(visible) => <EditorSlot id="page" visible={visible} />}</PersistentPage>
           <PersistentPage visible={page === "workspace"}>{(visible) => <WorkspacePage visible={visible} />}</PersistentPage>
+          <PersistentPage visible={page === "arquivos"}>{(visible) => <div className="mx-auto max-w-[1400px] px-7 py-6"><FilesPage visible={visible} /></div>}</PersistentPage>
         </main>
         {!terminalOnly && <StatusBar />}
       </div>
 
       {!terminalOnly && <CapyBuddy />}
+      <SharedEditor />
       <CommandPalette />
       <FocusDialogs />
       <TaskFormDialog open={quickTaskOpen} onClose={() => setQuickTaskOpen(false)} />

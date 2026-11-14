@@ -60,6 +60,7 @@ function ProjectWorkspace({ project, visible }: { project: ProjectWithGit; visib
 export function WorkspacePage({ visible = true }: { visible?: boolean }) {
   const { projects, loaded, load } = useProjectsStore();
   const pageParam = useUIStore((s) => s.pageParam);
+  const navigate = useUIStore((s) => s.navigate);
   const { open, active, openProject, closeProject, setActiveProject, applyPreset, prune } = useWorkspaceStore();
   const [mounted, setMounted] = useState<string[]>([]);
 
@@ -74,8 +75,11 @@ export function WorkspacePage({ visible = true }: { visible?: boolean }) {
 
   // navigate("workspace", id) abre (ou foca) o projeto.
   useEffect(() => {
-    if (pageParam && usable.some((p) => p.id === pageParam)) openProject(pageParam);
-  }, [pageParam, usable, openProject]);
+    if (visible && pageParam && usable.some((p) => p.id === pageParam)) {
+      openProject(pageParam);
+      navigate("workspace");
+    }
+  }, [pageParam, usable, openProject, visible, navigate]);
 
   useEffect(() => {
     if (active && !mounted.includes(active)) setMounted((m) => [...m, active]);

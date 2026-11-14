@@ -8,13 +8,14 @@ import { EmptyState, Spinner } from "@/components/ui/primitives";
 import { attempt, errorMessage, unwrap } from "@/lib/api";
 import { basename } from "@/lib/format";
 import { cn } from "@/lib/cn";
+import { TerminalEvents } from "@/lib/terminalEvents";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSettingsStore } from "@/stores/useSettingsStore";
 import { toast, useUIStore } from "@/stores/useUIStore";
 
 import { tr } from "@/lib/i18n";
 export type Shell = "powershell" | "cmd" | "claude" | "codex";
-/** starting: abrindo; busy: produzindo saída; idle: parado esperando o usuário; ended: processo encerrado. */
+/** A atividade descreve a saída; silêncio não significa que o comando terminou. */
 export type Status = "starting" | "busy" | "idle" | "ended";
 type Layout = "tabs" | "grid";
 
@@ -23,9 +24,9 @@ const SHELL_BADGE: Record<Shell, string> = { powershell: "PS", cmd: "CMD", claud
 
 /** Saída que chega até este tempo depois de uma tecla é eco do que o usuário digitou, não trabalho. */
 const ECHO_MS = 400;
-/** Sem saída por este tempo: o terminal parou e está esperando. */
+/** Sem saída recente. O processo pode continuar em execução. */
 const IDLE_MS = 2500;
-/** Só avisa "terminou" se o trabalho durou pelo menos isto (evita aviso a cada `dir`). */
+/** Só avisa do silêncio após atividade prolongada (evita aviso a cada `dir`). */
 const NOTIFY_MIN_MS = 8000;
 
 const LAYOUT_KEY = "qrz.terminalLayout";
@@ -42,23 +43,17 @@ function loadLayout(): Layout {
  * chegam antes de o `terminal:create` responder (o prompt inicial do shell)
  * ficam guardados até a aba registrar o id da sessão.
  */
-type DataHandler = (data: string) => void;
-type ExitHandler = (exitCode: number) => void;
-const dataHandlers = new Map<string, DataHandler>();
-const exitHandlers = new Map<string, ExitHandler>();
-const pendingData = new Map<string, string>();
-let subscribed = false;
+const terminalEvents = new TerminalEvents();
+let unsubscribe: (() => void) | null = null;
 
 function ensureSubscribed() {
-  if (subscribed) return;
-  subscribed = true;
-  window.workspace.terminal.onData(({ id, data }) => {
-    const handler = dataHandlers.get(id);
-    if (handler) handler(data);
-    else pendingData.set(id, (pendingData.get(id) ?? "") + data);
-  });
-  window.workspace.terminal.onExit(({ id, exitCode }) => exitHandlers.get(id)?.(exitCode));
+  if (unsubscribe) return;
+  const offData = window.workspace.terminal.onData(({ id, data }) => terminalEvents.data(id, data));
+  const offExit = window.workspace.terminal.onExit(({ id, exitCode }) => terminalEvents.exit(id, exitCode));
+  unsubscribe = () => { offData(); offExit(); };
 }
+
+if (import.meta.hot) import.meta.hot.dispose(() => { unsubscribe?.(); unsubscribe = null; terminalEvents.dispose(); });
 
 function cssColor(name: string, alpha?: number): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -75,7 +70,7 @@ export interface Tab {
 }
 
 function StatusDot({ status }: { status: Status | undefined }) {
-  const label = status === "busy" ? tr("Trabalhando") : status === "idle" ? tr("Esperando você") : status === "ended" ? tr("Encerrado") : tr("Abrindo");
+  const label = status === "busy" ? tr("Produzindo saída") : status === "idle" ? tr("Sem saída recente") : status === "ended" ? tr("Encerrado") : tr("Abrindo");
   return (
     <span
       title={label}
@@ -83,7 +78,7 @@ function StatusDot({ status }: { status: Status | undefined }) {
       className={cn(
         "inline-block h-1.5 w-1.5 shrink-0 rounded-full",
         status === "busy" && "animate-pulse bg-accent",
-        status === "idle" && "bg-success",
+        status === "idle" && "bg-text-muted",
         status === "ended" && "bg-text-faint",
         (status === undefined || status === "starting") && "bg-warning"
       )}
@@ -122,6 +117,8 @@ export function TerminalView({
   onStatusRef.current = onStatus;
   const shownRef = useRef(shown);
   shownRef.current = shown;
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
 
   useEffect(() => {
     ensureSubscribed();
@@ -147,9 +144,10 @@ export function TerminalView({
     fitRef.current = fit;
 
     let sessionId: string | null = null;
+    let unregister: (() => void) | undefined;
     let disposed = false;
 
-    // Estado da sessão, deduzido da saída: saída contínua = trabalhando; silêncio = esperando.
+    // Só observamos saída. A PTY não informa o fim de cada comando do shell.
     let status: Status = "starting";
     let lastInput = 0;
     let lastOutput = 0;
@@ -159,16 +157,16 @@ export function TerminalView({
       status = next;
       onStatusRef.current(next);
     };
-    function finished() {
+    function quiet() {
       if (!sessionId) return;
       if (document.hidden || !document.hasFocus()) void attempt(window.workspace.terminal.notifyDone(sessionId));
-      else if (!shownRef.current) toast.info(tr("{name} terminou em {folder}.", { name: SHELL_LABEL[tab.shell], folder: tab.title }));
+      else if (!shownRef.current) toast.info(tr("Sem saída recente de {name} em {folder}. O processo pode continuar em execução.", { name: SHELL_LABEL[tab.shell], folder: tab.title }));
     }
     const idleTimer = setInterval(() => {
       if (status !== "busy" || Date.now() - lastOutput < IDLE_MS) return;
       const worked = lastOutput - busySince;
       setStatus("idle");
-      if (worked >= NOTIFY_MIN_MS) finished();
+      if (worked >= NOTIFY_MIN_MS) quiet();
     }, 1000);
     function onOutput() {
       const now = Date.now();
@@ -227,6 +225,7 @@ export function TerminalView({
       if (sessionId) void window.workspace.terminal.resize(sessionId, cols, rows);
     });
 
+    const finishOpening = terminalEvents.beginOpen();
     void (async () => {
       try {
         const session = await unwrap(
@@ -234,33 +233,27 @@ export function TerminalView({
         );
         if (disposed) {
           // A aba foi fechada (ou o React remontou) antes de a sessão abrir.
+          terminalEvents.forget(session.id);
           void window.workspace.terminal.kill(session.id);
           return;
         }
         sessionId = session.id;
-        dataHandlers.set(session.id, (data) => {
-          term.write(data);
-          onOutput();
+        unregister = terminalEvents.register(session.id, {
+          data: (data) => { term.write(data); onOutput(); },
+          exit: (code) => {
+            setExited(code);
+            setStatus("ended");
+            sessionId = null;
+            term.write(`\r\n\x1b[90m[${tr("processo encerrado com código {code}", { code })}]\x1b[0m\r\n`);
+          },
         });
-        exitHandlers.set(session.id, (code) => {
-          setExited(code);
-          setStatus("ended");
-          sessionId = null;
-          term.write(`\r\n\x1b[90m[${tr("processo encerrado com código {code}", { code })}]\x1b[0m\r\n`);
-        });
-        const buffered = pendingData.get(session.id);
-        if (buffered) {
-          term.write(buffered);
-          pendingData.delete(session.id);
-          onOutput();
-        }
-        term.focus();
+        if (shownRef.current && focusedRef.current) term.focus();
       } catch (err) {
         if (!disposed) {
           setError(errorMessage(err));
           setStatus("ended");
         }
-      }
+      } finally { finishOpening(); }
     })();
 
     return () => {
@@ -269,9 +262,9 @@ export function TerminalView({
       inputSub.dispose();
       resizeSub.dispose();
       container.removeEventListener("contextmenu", onContextMenu);
+      // Desregistrar também depois de um exit normal, quando sessionId já é null.
+      unregister?.();
       if (sessionId) {
-        dataHandlers.delete(sessionId);
-        exitHandlers.delete(sessionId);
         void window.workspace.terminal.kill(sessionId);
       }
       term.dispose();

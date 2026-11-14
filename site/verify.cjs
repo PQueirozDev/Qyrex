@@ -44,7 +44,18 @@ app.whenReady().then(async () => {
       const broken = await run(`(async()=>{const bad=[];for(const el of document.querySelectorAll('a[href],img[src],script[src],link[rel="stylesheet"]')){const raw=el.getAttribute('href')||el.getAttribute('src');const u=new URL(raw,location.href);if(u.origin!==location.origin)continue;const r=await fetch(u);if(!r.ok)bad.push(raw);if(u.hash&&u.pathname===location.pathname&&!document.getElementById(u.hash.slice(1)))bad.push(raw);}return bad;})()`);
       assert(!broken.length, 'Links quebrados: '+broken.join(', '));
       if (!page) {
+        assert(await run(`(()=>{const a=document.querySelector('[data-hero-actions]').firstElementChild;const u=new URL(document.querySelector('.hero-demo').href);return a.classList.contains(innerWidth<=760?'hero-demo':'hero-download')&&u.searchParams.get('page')==='workspace'&&u.searchParams.get('project')==='p1'&&document.querySelector('.hero .fine').textContent.includes('Windows 10/11');})()`),'Ação principal responsiva e demo contextual');
+        assert(await run(`(()=>{const b=document.querySelector('.hero-shot .shot-open');b.focus();b.click();const d=document.querySelector('.image-viewer');return d.open&&document.body.classList.contains('image-viewer-open')&&d.querySelector('.viewer-demo').href.includes('page=inicio');})()`),'Captura ampliada acessível');
+        await wait();
+        assert(await run(`(()=>{const d=document.querySelector('.image-viewer');const img=d.querySelector('.viewer-image');const before=img.width;d.querySelector('[data-zoom="in"]').click();return img.width>before;})()`),'Zoom da captura');
+        if (width===375 || width===1440) fs.writeFileSync(path.join(base,'verification',`lightbox-${width}.png`),(await win.webContents.capturePage()).toPNG());
+        await run(`document.querySelector('.image-viewer [data-zoom="fit"]').click()`);
+        win.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'});
+        win.webContents.sendInputEvent({type:'keyUp',keyCode:'Escape'});
+        await wait();
+        assert(await run(`!document.querySelector('.image-viewer').open&&document.activeElement===document.querySelector('.hero-shot .shot-open')&&!document.body.classList.contains('image-viewer-open')`),'Escape fecha a captura e restaura o foco');
         assert(await run(`(()=>{const steps=[...document.querySelectorAll('[data-tour-step]')];steps[0].focus();steps[0].dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));return document.activeElement===steps[1]&&steps[1].getAttribute('aria-pressed')==='true'&&document.querySelector('[data-tour-image]').getAttribute('src')==='assets/app-processos.webp';})()`),'Teclado do tour guiado');
+        assert(await run(`new URL(document.querySelector('[data-tour-demo]').href).searchParams.get('page')==='processos'`),'Demo acompanha a etapa do tour');
         assert(await run(`(()=>{const steps=[...document.querySelectorAll('[data-tour-step]')];steps[2].click();return steps.filter(s=>s.getAttribute('aria-pressed')==='true').length===1&&document.querySelector('[data-tour-image]').alt.includes('Workspace');})()`),'Seleção do tour guiado');
         if (width === 1440) {
           await run(`document.querySelector('[data-tour-step]').click();document.querySelectorAll('[data-tour-marker]')[2].scrollIntoView({block:'center',behavior:'instant'})`); await wait();
@@ -54,7 +65,7 @@ app.whenReady().then(async () => {
         }
         await run(`document.querySelector('.tour-gallery').open=true`);
         assert(await run(`(()=>{const t=document.querySelector('[role=tab]');t.focus();t.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));return document.activeElement.id==='tab-processos'&&!document.querySelector('#panel-processos').hidden;})()`),'Seta do tour');
-        assert(await run(`document.querySelector('.dither-src').paused`),'Movimento reduzido');
+        assert(await run(`matchMedia('(prefers-reduced-motion: reduce)').matches&&[...document.querySelectorAll('video')].every(video=>video.paused)`),'Movimento reduzido');
         await run(`document.querySelector('#tab-workspace').click()`);
         await run(`document.querySelector('.tour-gallery').open=false;document.querySelector('[data-tour-step]').click()`);
       }
@@ -86,6 +97,6 @@ app.whenReady().then(async () => {
     console.log('OK falha da API: '+page);
   }
   assert(!errors.length,'Console: '+errors.join('\n'));
-  console.log('OK console, links, tour, busca, movimento reduzido, API e Markdown');
+  console.log('OK console, links, diálogo/zoom/foco, demo contextual, tour, busca, movimento reduzido, API e Markdown');
   win.destroy(); server.close(); app.quit();
 }).catch(error=>{console.error(error);server.close();app.exit(1);});

@@ -125,12 +125,12 @@ export function resize(owner: WebContents, id: string, cols: number, rows: numbe
 }
 
 /**
- * Aviso do Windows de que um terminal terminou o trabalho (o renderer decide
+ * Aviso do Windows de que um terminal ficou sem saída recente (o renderer decide
  * quando: a aba não está na tela). O texto é montado aqui, a partir da sessão.
  */
 export function notifyDone(owner: WebContents, id: string): void {
   const session = getOwned(owner, id);
-  showNotification(KIND_LABEL[session.kind], tt("Terminou e está esperando você em {folder}.", { folder: path.basename(session.cwd) || session.cwd }), "terminal");
+  showNotification(KIND_LABEL[session.kind], tt("Sem saída recente em {folder}. O processo pode continuar em execução.", { folder: path.basename(session.cwd) || session.cwd }), "terminal");
 }
 
 export function kill(owner: WebContents, id: string): void {

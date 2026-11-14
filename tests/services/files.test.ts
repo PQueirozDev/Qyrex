@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as files from "../../src/main/services/fileService";
+import { updateSettings } from "../../src/main/database/db";
 import { freshDb, removeDir, tempAllowedDir } from "../helpers";
 
 let dir: string;
@@ -70,10 +71,43 @@ describe("fileService", () => {
     expect(files.previewFile(path.join(dir, "app.bin")).kind).toBe("binary");
   });
 
-  it("pesquisa por nome ignorando node_modules", () => {
+  it("pesquisa por nome ignorando node_modules", async () => {
     fs.mkdirSync(path.join(dir, "node_modules", "index-lib"), { recursive: true });
-    const results = files.searchFiles("index");
+    const results = await files.searchFiles("index");
     expect(results.map((r) => r.name)).toEqual(["index.html"]);
+  });
+
+  it("cede o event loop na busca e limita a quantidade de resultados", async () => {
+    for (let i = 0; i < 300; i++) fs.writeFileSync(path.join(dir, `resultado-${i}.txt`), "x");
+    let yielded = false;
+    setImmediate(() => { yielded = true; });
+    const matches = await files.searchFiles("resultado", dir, 5);
+    expect(yielded).toBe(true);
+    expect(matches).toHaveLength(5);
+    expect(await files.searchFiles("não existe", dir)).toEqual([]);
+    expect(await files.searchFiles("resultado", dir, 0)).toEqual([]);
+  });
+
+  it("não segue junctions nem devolve atalhos para fora da allowlist", async () => {
+    const allowed = path.join(dir, "Sites");
+    const restricted = path.join(dir, "restrito");
+    fs.mkdirSync(restricted);
+    fs.writeFileSync(path.join(restricted, "index-secreto.txt"), "segredo do fixture");
+    fs.symlinkSync(restricted, path.join(allowed, "index-atalho"), process.platform === "win32" ? "junction" : "dir");
+    updateSettings({ allowedProjectDirs: [allowed] });
+    expect((await files.searchFiles("index")).map((entry) => entry.name)).toEqual(["index.html"]);
+    await expect(files.searchFiles("index", restricted)).rejects.toThrow(/Acesso negado/);
+  });
+
+  it("mantém o limite de profundidade e não duplica raízes sobrepostas", async () => {
+    let nested = dir;
+    for (let i = 0; i < 8; i++) {
+      nested = path.join(nested, `nivel-${i}`);
+      fs.mkdirSync(nested);
+    }
+    fs.writeFileSync(path.join(nested, "index-profundo.txt"), "x");
+    updateSettings({ allowedProjectDirs: [dir, path.join(dir, "Sites")] });
+    expect((await files.searchFiles("index")).map((entry) => entry.name)).toEqual(["index.html"]);
   });
 });
 

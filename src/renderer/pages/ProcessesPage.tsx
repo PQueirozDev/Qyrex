@@ -235,7 +235,7 @@ function ProcessRow({ proc, selected, onSelect }: { proc: RunnerProcess; selecte
 export function ProcessesPage() {
   const { processes, init, selectedId, select, stop, restart, remove } = useRunnerStore();
   const { load, loaded } = useProjectsStore();
-  const [view, setView] = useState<"processos" | "portas" | "monitor">("monitor");
+  const [view, setView] = useState<"processos" | "portas" | "monitor">(() => useUIStore.getState().pageParam === "processos" ? "processos" : "monitor");
   const [launcherOpen, setLauncherOpen] = useState(false);
   const previousSelection = useRef(selectedId);
   const Icon = PAGE_ICONS.processos;

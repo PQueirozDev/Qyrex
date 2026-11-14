@@ -20,6 +20,9 @@
 <meta name="theme-color" content="#0d1020">
 <link rel="icon" href="assets/icon-pixel.svg">
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="interactions.css">
+<link rel="stylesheet" href="pixel-background.css">
+<script src="pixel-background.js" defer></script>
 <script src="app.js" defer>
 </script>
 <script src="common.js" defer>
@@ -51,12 +54,13 @@
 <p class="eyebrow">Para devs · Windows · Open source</p>
 <h1>Seu ambiente de dev.<br><span>Em um só lugar.</span></h1>
 <p class="lead">Do primeiro comando ao último commit: projetos, terminal, Git, preview e IA no mesmo workspace. Tudo no seu PC.</p>
-<div class="cta">
-<a class="btn" data-link="download" href="https://github.com/PQueirozDev/QrzSpace-releases/releases/latest/download/Qyrex-Setup.exe">Baixar Qyrex <span aria-hidden="true">↓</span>
+<div class="cta" data-hero-actions>
+<a class="btn hero-download" data-link="download" href="https://github.com/PQueirozDev/QrzSpace-releases/releases/latest/download/Qyrex-Setup.exe">Baixar Qyrex <span aria-hidden="true">↓</span>
 </a>
-<a class="btn secondary" href="https://pqueirozdev.com.br/qyrex-demo/">Experimentar no navegador <span aria-hidden="true">↗</span></a>
+<a class="btn secondary hero-demo" href="https://pqueirozdev.com.br/qyrex-demo/?page=workspace&amp;project=p1">Experimentar no navegador <span aria-hidden="true">↗</span></a>
 </div>
 <p class="fine">Gratuito · licença MIT · Windows 10/11 64-bit</p>
+<p class="hero-ai-note">IA opcional com sua assinatura ou API key. Demo com dados fictícios.</p>
 <ul class="hero-highlights" aria-label="Destaques do Qyrex">
 <li>Dados locais</li><li>Sem criar conta</li><li>Código aberto</li>
 </ul>
@@ -76,7 +80,7 @@
 <source src="assets/qyrex-onsen.webm" type="video/webm">
 <source src="assets/qyrex-onsen.mp4" type="video/mp4">
 </video>
-<figure class="shot">
+<figure class="shot hero-shot">
 <img src="assets/app-inicio.webp" alt="Início do Qyrex com resumo do dia e projetos" width="1440" height="900" loading="lazy" decoding="async">
 <figcaption>Demonstração com dados fictícios</figcaption>
 </figure>
@@ -89,17 +93,17 @@
 <div class="tour-story" data-tour-story>
 <ol class="tour-path" aria-label="Primeiros passos no Qyrex">
 <li data-tour-marker>
-<button type="button" class="tour-step" data-tour-step aria-pressed="true" aria-controls="tour-story-preview" data-image="assets/app-projetos.webp" data-alt="Projetos do Qyrex com acesso ao Workspace" data-caption="Escolha o projeto e retome o seu Workspace salvo.">
+<button type="button" class="tour-step" data-tour-step aria-pressed="true" aria-controls="tour-story-preview" data-image="assets/app-projetos.webp" data-alt="Projetos do Qyrex com acesso ao Workspace" data-caption="Escolha o projeto e retome o seu Workspace salvo." data-demo="https://pqueirozdev.com.br/qyrex-demo/?page=projetos&amp;project=p1">
 <span class="tour-number" aria-hidden="true">01</span><span><strong>Seu projeto, no lugar certo.</strong><span class="tour-detail">Escolha um repositório. Arquivos, Git, tarefas e ferramentas ficam no contexto dele, com o layout que você deixou salvo.</span></span>
 </button>
 </li>
 <li data-tour-marker>
-<button type="button" class="tour-step" data-tour-step aria-pressed="false" aria-controls="tour-story-preview" data-image="assets/app-processos.webp" data-alt="Processos do Qyrex com saída de um servidor de desenvolvimento" data-caption="Revise o comando, execute e acompanhe a saída do servidor.">
+<button type="button" class="tour-step" data-tour-step aria-pressed="false" aria-controls="tour-story-preview" data-image="assets/app-processos.webp" data-alt="Processos do Qyrex com saída de um servidor de desenvolvimento" data-caption="Revise o comando, execute e acompanhe a saída do servidor." data-demo="https://pqueirozdev.com.br/qyrex-demo/?page=processos&amp;project=p1">
 <span class="tour-number" aria-hidden="true">02</span><span><strong>Do comando à saída.</strong><span class="tour-detail">Revise e rode um script. A saída fica à vista, o endereço local aparece e você controla o que continua rodando.</span></span>
 </button>
 </li>
 <li data-tour-marker>
-<button type="button" class="tour-step" data-tour-step aria-pressed="false" aria-controls="tour-story-preview" data-image="assets/app-workspace.webp" data-alt="Workspace do Qyrex com arquivos, terminal e preview lado a lado" data-caption="Confira o resultado no Preview, junto dos arquivos e do terminal.">
+<button type="button" class="tour-step" data-tour-step aria-pressed="false" aria-controls="tour-story-preview" data-image="assets/app-workspace.webp" data-alt="Workspace do Qyrex com arquivos, terminal e preview lado a lado" data-caption="Confira o resultado no Preview, junto dos arquivos e do terminal." data-demo="https://pqueirozdev.com.br/qyrex-demo/?page=workspace&amp;project=p1">
 <span class="tour-number" aria-hidden="true">03</span><span><strong>Veja o resultado. Continue criando.</strong><span class="tour-detail">Confira o Preview ao lado do terminal e dos arquivos. Troque de ferramenta mantendo o projeto à mão.</span></span>
 </button>
 </li>
@@ -107,7 +111,7 @@
 <div class="tour-preview-shell" id="tour-story-preview" role="region" aria-label="Prévia dos primeiros passos no Qyrex">
 <div class="tour-stage-label"><span class="hero-caption-dot" aria-hidden="true"></span><span data-tour-position>01 / 03 · Seu projeto</span></div>
 <figure class="shot"><img data-tour-image src="assets/app-projetos.webp" alt="Projetos do Qyrex com acesso ao Workspace" width="1440" height="900" loading="lazy" decoding="async"><figcaption data-tour-caption>Escolha o projeto e retome o seu Workspace salvo.</figcaption></figure>
-<div class="tour-stage-bottom"><span class="fine">Capturas da demo · dados fictícios</span><a href="https://pqueirozdev.com.br/qyrex-demo/">Experimentar esse fluxo <span aria-hidden="true">↗</span></a></div>
+<div class="tour-stage-bottom"><span class="fine">Capturas da demo · dados fictícios</span><a data-tour-demo href="https://pqueirozdev.com.br/qyrex-demo/?page=projetos&amp;project=p1">Experimentar esta etapa <span aria-hidden="true">↗</span></a></div>
 </div>
 </div>
 <details class="tour-gallery"><summary>Explorar todas as telas <span>Workspace, Git, IA e mais</span></summary>
@@ -244,6 +248,7 @@
 <p class="eyebrow">03 / Seu espaço</p>
 <h2>O layout acompanha o raciocínio.</h2>
 <p class="intro">Abra vários projetos em abas. Divida o espaço entre arquivos, terminal e preview, arraste abas e maximize um painel quando precisar. O layout fica salvo por projeto.</p>
+<p class="section-action"><a href="https://pqueirozdev.com.br/qyrex-demo/?page=workspace&amp;project=p1">Explorar o Workspace na demo <span aria-hidden="true">↗</span></a></p>
 <figure class="shot">
 <img src="assets/app-workspace.webp" alt="Workspace com painéis divididos" width="1440" height="900" loading="lazy" decoding="async">
 <figcaption>Demonstração com dados fictícios</figcaption>
@@ -275,6 +280,7 @@
 <p>Use Claude e ChatGPT pela assinatura do Claude Code/Codex já logados no PC ou por API key. Gemini também está disponível por API key.</p>
 <p>O AI Council reúne perspectivas de vários modelos. Peça uma sugestão de mensagem de commit ou um resumo para a daily. A decisão de executar continua com você.</p>
 <a href="/docs#ia">Configurar a IA →</a>
+<p class="section-action"><a href="https://pqueirozdev.com.br/qyrex-demo/?page=ia">Conhecer a interface na demo <span aria-hidden="true">↗</span></a></p>
 </div>
 <figure class="shot">
 <img src="assets/app-ia.webp" alt="Conversa com IA no Qyrex" width="1440" height="900" loading="lazy" decoding="async">
@@ -305,6 +311,7 @@
 <p>Notas do projeto, Links rápidos e Modelos de projeto já vêm embutidos. Adicione pacotes locais com um manifesto JSON.</p>
 <p>Plugins são declarativos: campos desconhecidos são recusados e nenhum código de terceiros roda.</p>
 <a href="/docs#plugins">Ver o manifesto e as permissões →</a>
+<p class="section-action"><a href="https://pqueirozdev.com.br/qyrex-demo/?page=plugins">Ver os plugins na demo <span aria-hidden="true">↗</span></a></p>
 </div>
 <figure class="shot">
 <img src="assets/app-plugins.webp" alt="Plugins declarativos do Qyrex" width="1440" height="900" loading="lazy" decoding="async">
@@ -318,8 +325,10 @@
 <p class="intro">Qyrex para Windows 10/11 64-bit. Gratuito, open source e com atualização automática pelo app.</p>
 <div class="cta">
 <a class="btn" href="/download">Download e instalação ↓</a>
+<a class="btn secondary" href="https://pqueirozdev.com.br/qyrex-demo/?page=workspace&amp;project=p1">Experimentar antes <span aria-hidden="true">↗</span></a>
 <a href="/docs">Ler os primeiros passos →</a>
 </div>
+<p class="fine">Sem conta Qyrex. IA opcional com sua própria assinatura ou API key.</p>
 </section>
 <section id="perguntas" class="section " data-buddy="Antes de abrir o workspace.">
 <p class="eyebrow">08 / FAQ</p>

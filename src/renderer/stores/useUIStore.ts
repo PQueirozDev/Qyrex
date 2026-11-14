@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { readShortcuts, writeShortcuts, type ShortcutMap } from "@/lib/shortcuts";
+import { moveNavigation, pushNavigation, type NavigationHistory } from "@/lib/navigationHistory";
 
 /** Registro da central de notificações (tudo o que apareceu como aviso na sessão). */
 export interface NotificationEntry {
@@ -83,6 +84,7 @@ interface UIState {
   page: Page;
   /** Parâmetro opcional de navegação (ex.: id do projeto a destacar). */
   pageParam: string | null;
+  navigation: NavigationHistory<Page>;
   paletteOpen: boolean;
   quickTaskOpen: boolean;
   online: boolean;
@@ -99,6 +101,8 @@ interface UIState {
   notifications: NotificationEntry[];
 
   navigate: (page: Page, param?: string | null) => void;
+  goBack: () => void;
+  goForward: () => void;
   setPaletteOpen: (open: boolean) => void;
   setQuickTaskOpen: (open: boolean) => void;
   setOnline: (online: boolean) => void;
@@ -137,6 +141,7 @@ function writeFlag(key: string, on: boolean): void {
 export const useUIStore = create<UIState>((set, get) => ({
   page: "inicio",
   pageParam: null,
+  navigation: { entries: [{ page: "inicio", param: null }], index: 0 },
   paletteOpen: false,
   quickTaskOpen: false,
   online: navigator.onLine,
@@ -149,7 +154,19 @@ export const useUIStore = create<UIState>((set, get) => ({
   shortcuts: readShortcuts(),
   notifications: [],
 
-  navigate: (page, param = null) => set({ page, pageParam: param }),
+  navigate: (page, param = null) => set((state) => ({ page, pageParam: param, navigation: pushNavigation(state.navigation, { page, param }) })),
+  goBack: () => {
+    const navigation = moveNavigation(get().navigation, -1);
+    if (navigation === get().navigation) return;
+    const route = navigation.entries[navigation.index];
+    set({ navigation, page: route.page, pageParam: route.param });
+  },
+  goForward: () => {
+    const navigation = moveNavigation(get().navigation, 1);
+    if (navigation === get().navigation) return;
+    const route = navigation.entries[navigation.index];
+    set({ navigation, page: route.page, pageParam: route.param });
+  },
   setPaletteOpen: (open) => set({ paletteOpen: open }),
   setQuickTaskOpen: (open) => set({ quickTaskOpen: open }),
   setOnline: (online) => set({ online }),

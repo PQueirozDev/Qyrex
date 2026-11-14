@@ -20,6 +20,9 @@
 <meta name="theme-color" content="#0d1020">
 <link rel="icon" href="assets/icon-pixel.svg">
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="interactions.css">
+<link rel="stylesheet" href="pixel-background.css">
+<script src="pixel-background.js" defer></script>
 <script src="app.js" defer>
 </script>
 <script src="common.js" defer>
@@ -82,6 +85,7 @@
 <li>Autorize, por exemplo, <code>C:\Projetos</code>.</li>
 <li>Adicione um projeto e abra seu workspace.</li>
 </ol>
+<p class="section-action"><a href="https://pqueirozdev.com.br/qyrex-demo/?page=workspace&amp;project=p1">Explorar um projeto de exemplo na demo <span aria-hidden="true">↗</span></a></p>
 </section>
 <section id="instalacao" data-doc-section>
 <h2>Instalação</h2>
@@ -117,6 +121,7 @@
 </section>
 <section id="workspace" data-doc-section>
 <h2>Workspace</h2>
+<p>Na prévia 2.4, o <strong>Editor</strong> também pode ficar no Workspace: abra o arquivo pela árvore e edite junto do terminal. As abas e alterações pendentes são compartilhadas com a página Editor. Reorganizar os painéis mantidos no layout preserva suas sessões.</p>
 <p>Abra vários projetos em abas. Use painéis de arquivos, terminal, Git, preview, IA, tarefas, notas, processos e monitor. Divida o espaço, arraste abas ou maximize um painel.</p>
 <p>Layouts disponíveis: <strong>Desenvolvimento, Debug, Git e Foco</strong>. O layout é salvo por projeto; restauração de sessões de terminal ainda está em desenvolvimento.</p>
 </section>
@@ -125,13 +130,16 @@
 <p>Use o terminal integrado para comandos na pasta do projeto. Para acompanhar scripts longos com saída ao vivo e controle de processos, use o painel Processos.</p>
 <p>Alterne entre abas e grade. Com três sessões abertas, os terminais ficam lado a lado e preenchem a área disponível.</p>
 <p>Exemplo: em um projeto que possui o script <code>dev</code> no package.json, execute <code>npm run dev</code>. É preciso ter Node.js/npm instalados.</p>
+<p class="section-action"><a href="https://pqueirozdev.com.br/qyrex-demo/?page=terminal&amp;project=p1">Conhecer o terminal na demo <span aria-hidden="true">↗</span></a></p>
 </section>
 <section id="arquivos" data-doc-section>
 <h2>Arquivos</h2>
+<p>Na prévia 2.4, <strong>Voltar e Avançar</strong> no cabeçalho (Alt+←/→) preservam pasta, busca, seleção e ramos abertos ao alternar páginas.</p>
 <p>Use <strong>Acesso rápido</strong> para ir direto aos projetos e pastas autorizadas. O caminho completo fica visível, os segmentos do caminho são clicáveis e <strong>Pasta acima</strong> retorna um nível.</p>
 <p>A árvore lateral carrega cada pasta ao expandir. Use ↑/↓ para navegar, → para expandir ou entrar no ramo, ← para recolher ou voltar ao pai e Enter para abrir. <strong>Recolher tudo</strong> fecha os ramos sem mudar a pasta atual.</p>
 <p>Busque por nome, selecione um arquivo para pré-visualizar ou abra-o no editor. A navegação continua limitada às pastas autorizadas.</p>
 <figure class="shot"><img src="assets/app-arquivos.webp" alt="Arquivos com árvore de pastas e acesso rápido aos projetos" width="1440" height="900" loading="lazy" decoding="async"><figcaption>Demonstração com dados fictícios</figcaption></figure>
+<p class="section-action"><a href="https://pqueirozdev.com.br/qyrex-demo/?page=arquivos&amp;project=p1">Explorar os arquivos de exemplo <span aria-hidden="true">↗</span></a></p>
 </section>
 <section id="git" data-doc-section>
 <h2>Git</h2>

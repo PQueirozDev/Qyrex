@@ -6,7 +6,7 @@ import { searchFiles } from "./fileService.js";
 import type { SearchResults, Task } from "../../shared/types.js";
 
 /** Busca global (barra do topo / Ctrl+K): projetos, tarefas e arquivos permitidos. */
-export function globalSearch(query: string, includeFiles = true): SearchResults {
+export async function globalSearch(query: string, includeFiles = true): Promise<SearchResults> {
   const q = query.trim();
   if (q.length < 2) return { projects: [], tasks: [], files: [] };
   const lower = q.toLowerCase();
@@ -32,7 +32,7 @@ export function globalSearch(query: string, includeFiles = true): SearchResults 
   let files: SearchResults["files"] = [];
   if (includeFiles) {
     try {
-      files = searchFiles(q, undefined, 12);
+      files = await searchFiles(q, undefined, 12);
     } catch {
       files = [];
     }

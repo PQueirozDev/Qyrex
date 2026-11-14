@@ -4,7 +4,7 @@
  * vez por projeto. Tudo aqui é puro (sem React), para ser testado e salvo como JSON.
  */
 
-export const PANEL_IDS = ["files", "terminal", "git", "preview", "ai", "tasks", "notes", "processes", "monitor"] as const;
+export const PANEL_IDS = ["files", "editor", "terminal", "git", "preview", "ai", "tasks", "notes", "processes", "monitor"] as const;
 export type PanelId = (typeof PANEL_IDS)[number];
 
 export interface GroupNode {
@@ -42,7 +42,7 @@ export const split = (dir: "row" | "col", children: LayoutNode[], sizes?: number
 export function preset(id: PresetId): LayoutNode {
   switch (id) {
     case "dev":
-      return split("row", [group(["files", "tasks", "notes"]), split("col", [group(["preview", "git"]), group(["terminal", "processes"])], [0.62, 0.38])], [0.22, 0.78]);
+      return split("row", [group(["files", "tasks", "notes"]), split("col", [split("row", [group(["editor", "git"]), group(["preview"])], [0.55, 0.45]), group(["terminal", "processes"])], [0.68, 0.32])], [0.2, 0.8]);
     case "debug":
       return split("row", [split("col", [group(["terminal"]), group(["processes", "preview"])], [0.55, 0.45]), group(["monitor", "ai"])], [0.6, 0.4]);
     case "git":

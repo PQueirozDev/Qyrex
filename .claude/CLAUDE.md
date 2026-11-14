@@ -4,6 +4,16 @@ Guia para o Claude Code continuar o **Qyrex**: um app desktop (Electron + React 
 
 Sempre responda e comente o código em **português do Brasil**, com acentuação correta.
 
+## Qyrex 2.4.0 (2026-11-14, revisão aprovada)
+
+- Usuário pediu implementar a revisão de melhorias e refinar o visual, abrindo app e site na tela antes do commit. Após revisar o site com a composição anterior e o fundo interativo em pixel art, aprovou o resultado e autorizou o commit. A distribuição da 2.4 ainda não foi publicada.
+- Workspace usa hospedeiros DOM estáveis por painel e portais que não trocam de recipiente, preservando PTY e estado ao mover/dividir/trocar presets. Fechar remove o painel e encerra a sessão. `EditorDock.tsx` mantém um único Monaco compartilhado pela página Editor e os painéis de projeto; modelos/rascunhos não são duplicados.
+- Histórico no `useUIStore` + botões no Header e Alt+setas. Parâmetros consumidos não são repetidos como ação ao voltar. Arquivos fica montado após primeira visita para preservar contexto; seus efeitos de link consideram visibilidade.
+- Preview guarda preferências por projeto, reapresenta URL com Reabrir explícito e coordena a posse da view nativa única. Terminal diferencia silêncio de conclusão e libera handlers/buffers de sessões encerradas.
+- Site local: usuário rejeitou o novo hero com Workspace em destaque e pediu preservar a composição visual da 2.3. O hero anterior foi recuperado; a paisagem em pixel art no fundo ganha animação e resposta ao cursor. Galeria ampliável com zoom/Escape/foco, demo contextual e clareza sobre IA continuam. `src/demo/main.ts` aceita páginas conhecidas e projetos fictícios válidos nos parâmetros.
+- Capturas continuam usando perfil temporário e dados fictícios. A prévia deve apontar demo para servidor local enquanto não houver publicação aprovada.
+- Validação: typecheck e lint, 376 testes passando (3 pulados), 29/29 etapas E2E e site em cinco páginas × 360/375/1440 px. O fundo também foi conferido com cursor, seis temas, pausa em segundo plano e movimento reduzido.
+
 ## Qyrex 2.3.0: navegação e personalização (2026-11-13)
 
 - **Arquivos**: `components/FilesTree.tsx` e `lib/filesTree.ts`: árvore carregada sob demanda, raízes autorizadas sem duplicação, foco itinerante e setas/Home/End/Enter. Gerações e IDs de requisição descartam respostas antigas. Revalidação preserva os filhos para não perder foco; movimentos atualizam a origem e o destino. A autorização continua no main.

@@ -12,6 +12,8 @@ import { PAGE_ICONS } from "@/lib/pageIcons";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSettingsStore } from "@/stores/useSettingsStore";
 import { confirmAction, promptText, toast, useUIStore } from "@/stores/useUIStore";
+import type { EditorOpenRequest } from "@/components/workspace/EditorDock";
+import { nextEditorPath } from "@/lib/editorTabs";
 
 /**
  * Editor de código embutido (Monaco, o motor do VS Code). Edita arquivos de
@@ -90,7 +92,7 @@ function persist(saved: Saved): boolean {
 }
 
 /** `visible`: a página fica montada escondida em outras abas (ver App), para não perder edições. */
-export function EditorPage({ visible = true }: { visible?: boolean }) {
+export function EditorPage({ visible = true, embedded = false, projectRoot, openRequest }: { visible?: boolean; embedded?: boolean; projectRoot?: string; openRequest?: EditorOpenRequest }) {
   const pageParam = useUIStore((s) => s.pageParam);
   const navigate = useUIStore((s) => s.navigate);
   const { projects, loaded, load } = useProjectsStore();
@@ -122,6 +124,8 @@ export function EditorPage({ visible = true }: { visible?: boolean }) {
   const persistTimer = useRef<number | undefined>(undefined);
   const orphansRef = useRef<SavedTab[]>([]);
   const quotaWarned = useRef(false);
+  const handledRequests = useRef(new Map<string, number>());
+  const activeByRoot = useRef(new Map<string, string>());
   /** Fica true quando a sessão anterior terminou de reabrir (links e cliques esperam por ela). */
   const [ready, setReady] = useState(false);
 
@@ -180,6 +184,7 @@ export function EditorPage({ visible = true }: { visible?: boolean }) {
     const current = activeRef.current;
     if (editor && current) viewStates.current.set(keyOf(current), editor.saveViewState());
     activeRef.current = path;
+    if (path && projectRoot && isInside(projectRoot, path)) activeByRoot.current.set(keyOf(projectRoot), path);
     setActive(path);
     if (!editor) return;
     const model = path ? models.current.get(keyOf(path)) ?? null : null;
@@ -282,7 +287,7 @@ export function EditorPage({ visible = true }: { visible?: boolean }) {
       updateTab(file.path, { mtimeMs: opts.backup.mtimeMs });
       replaceContent(model, opts.backup.content);
     }
-    if (opts.focus !== false || !activeRef.current) activate(file.path);
+    if (opts.focus !== false) activate(file.path);
   }
 
   async function closeTab(path: string) {
@@ -298,11 +303,11 @@ export function EditorPage({ visible = true }: { visible?: boolean }) {
       });
       if (!ok) return;
     }
-    const index = tabsRef.current.findIndex((t) => samePath(t.path, path));
+    const nextPath = nextEditorPath(tabsRef.current, path, embedded ? projectRoot : undefined);
     const rest = tabsRef.current.filter((t) => !samePath(t.path, path));
     if (activeRef.current && samePath(activeRef.current, path)) {
       activeRef.current = null; // não guarda o view state da aba que está saindo
-      activate(rest[Math.min(index, rest.length - 1)]?.path ?? null);
+      activate(nextPath);
     }
     commitTabs(rest);
     const key = keyOf(path);
@@ -589,7 +594,7 @@ export function EditorPage({ visible = true }: { visible?: boolean }) {
         const backup = typeof t.unsaved === "string" && typeof t.mtimeMs === "number" ? { content: t.unsaved, mtimeMs: t.mtimeMs } : undefined;
         await openFile(t.path, { silent: true, focus: false, backup });
       }
-      const target = saved?.active && tabsRef.current.find((t) => samePath(t.path, saved.active!));
+      const target = (saved?.active && tabsRef.current.find((t) => samePath(t.path, saved.active!))) || tabsRef.current[0];
       if (target) activate(target.path);
       // Só agora a sessão pode ser regravada (antes, um save parcial apagaria os backups).
       restoredRef.current = true;
@@ -601,9 +606,40 @@ export function EditorPage({ visible = true }: { visible?: boolean }) {
 
   // Sem pasta escolhida: começa no primeiro projeto/pasta autorizada.
   useEffect(() => {
-    if (restored && !root && locations.length > 0 && !pageParam) changeRoot(locations[0].value);
+    if (restored && !root && locations.length > 0 && !pageParam && !projectRoot) changeRoot(locations[0].value);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restored, root, locations, pageParam]);
+  }, [restored, root, locations, pageParam, projectRoot]);
+
+  // O mesmo Monaco acompanha o projeto ativo sem duplicar models ou rascunhos.
+  useEffect(() => {
+    if (!ready || !visible || !embedded || !projectRoot) return;
+    if (!rootRef.current || !samePath(rootRef.current, projectRoot)) changeRoot(projectRoot);
+    const current = activeRef.current;
+    if (!current || !isInside(projectRoot, current)) {
+      const last = activeByRoot.current.get(keyOf(projectRoot));
+      const target = tabsRef.current.find((tab) => last && samePath(tab.path, last)) ?? tabsRef.current.find((tab) => isInside(projectRoot, tab.path));
+      activate(target?.path ?? null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, visible, embedded, projectRoot]);
+
+  useEffect(() => {
+    if (!ready || !visible || !embedded || !projectRoot || !openRequest || (handledRequests.current.get(keyOf(projectRoot)) ?? 0) >= openRequest.sequence) return;
+    let current = true;
+    if (isInside(projectRoot, openRequest.path)) void openFile(openRequest.path, { focus: false }).then(() => {
+      if (current && tabsRef.current.some((tab) => samePath(tab.path, openRequest.path))) {
+        handledRequests.current.set(keyOf(projectRoot), openRequest.sequence);
+        activate(openRequest.path);
+      }
+    });
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, visible, embedded, projectRoot, openRequest]);
+
+  useEffect(() => {
+    editorRef.current?.updateOptions({ minimap: { enabled: !embedded }, fontSize: embedded ? 12 : 13 });
+    if (visible) editorRef.current?.layout();
+  }, [visible, embedded, ready]);
 
   useEffect(() => {
     rootRef.current = root;
@@ -613,7 +649,7 @@ export function EditorPage({ visible = true }: { visible?: boolean }) {
 
   // `pageParam` = caminho de uma pasta (vira a raiz) ou de um arquivo (abre numa aba).
   useEffect(() => {
-    if (!visible || !ready) return;
+    if (!visible || !ready || embedded) { handledParam.current = null; return; }
     if (!pageParam) {
       handledParam.current = null;
       return;
@@ -621,8 +657,10 @@ export function EditorPage({ visible = true }: { visible?: boolean }) {
     if (handledParam.current === pageParam) return;
     handledParam.current = pageParam;
     const target = pageParam;
+    let current = true;
     void (async () => {
       const listing = await window.workspace.files.list(target);
+      if (!current) return;
       if (listing.ok) {
         changeRoot(target);
       } else {
@@ -630,25 +668,29 @@ export function EditorPage({ visible = true }: { visible?: boolean }) {
           const project = projects.find((p) => isInside(p.localPath, target));
           changeRoot(project?.localPath ?? dirname(target));
         }
-        await openFile(target);
+        await openFile(target, { focus: false });
+        if (!current) return;
+        if (tabsRef.current.some((tab) => samePath(tab.path, target))) activate(target);
       }
       navigate("editor");
     })();
+    return () => { current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageParam, visible, ready]);
+  }, [pageParam, visible, ready, embedded]);
 
   // --- Render ----------------------------------------------------------------
 
-  const activeTab = tabs.find((t) => active !== null && samePath(t.path, active)) ?? null;
-  const dirtyCount = tabs.filter((t) => t.dirty).length;
+  const visibleTabs = embedded && projectRoot ? tabs.filter((tab) => isInside(projectRoot, tab.path)) : tabs;
+  const activeTab = visibleTabs.find((t) => active !== null && samePath(t.path, active)) ?? null;
+  const dirtyCount = visibleTabs.filter((t) => t.dirty).length;
   const PageIcon = PAGE_ICONS.editor;
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle px-4 py-2">
+      <div className={cn("flex flex-wrap items-center gap-2 border-b border-border-subtle", embedded ? "bg-bg-elevated/30 px-3 py-1.5" : "px-4 py-2")}>
         <PageIcon size={15} className="text-accent" />
-        <span className="text-sm font-medium text-text">{tr("Editor")}</span>
-        <select className="input ml-2 w-60 py-1 text-xs" value={root ?? ""} onChange={(e) => e.target.value && changeRoot(e.target.value)}>
+        <span className={cn("font-medium text-text", embedded ? "min-w-0 truncate text-xs" : "text-sm")}>{embedded && projectRoot ? basename(projectRoot) : tr("Editor")}</span>
+        {!embedded && <select className="input ml-2 w-60 py-1 text-xs" value={root ?? ""} onChange={(e) => e.target.value && changeRoot(e.target.value)}>
           {locations.length === 0 && <option value="">{tr("Nenhuma pasta autorizada")}</option>}
           {[...new Set(locations.map((l) => l.group))].map((group) => (
             <optgroup key={group} label={group}>
@@ -661,7 +703,7 @@ export function EditorPage({ visible = true }: { visible?: boolean }) {
                 ))}
             </optgroup>
           ))}
-        </select>
+        </select>}
         <div className="ml-auto flex items-center gap-1.5">
           {dirtyCount > 0 && <span className="text-[11px] text-warning">{trn(dirtyCount, "{n} arquivo não salvo", "{n} arquivos não salvos")}</span>}
           <Button size="sm" variant="secondary" onClick={() => activeTab && void save(activeTab.path)} disabled={!activeTab?.dirty} loading={saving} title={tr("Salvar (Ctrl+S)")}>
@@ -683,7 +725,7 @@ export function EditorPage({ visible = true }: { visible?: boolean }) {
 
       <div className="flex min-h-0 flex-1">
         {/* Árvore de arquivos */}
-        <aside className="flex w-60 shrink-0 flex-col border-r border-border-subtle bg-bg">
+        {!embedded && <aside className="flex w-60 shrink-0 flex-col border-r border-border-subtle bg-bg">
           <div className="flex items-center gap-1 px-3 py-1.5">
             <span className="min-w-0 flex-1 truncate text-[11px] font-medium uppercase tracking-wide text-text-faint" title={root ?? undefined}>
               {root ? basename(root) || root : tr("Arquivos")}
@@ -705,13 +747,13 @@ export function EditorPage({ visible = true }: { visible?: boolean }) {
               <p className="px-3 py-2 text-xs text-text-faint">{tr("Escolha um projeto ou pasta autorizada.")}</p>
             )}
           </div>
-        </aside>
+        </aside>}
 
         {/* Abas + editor */}
         <section className="flex min-w-0 flex-1 flex-col">
-          {tabs.length > 0 && (
+          {visibleTabs.length > 0 && (
             <div className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border-subtle bg-bg px-2 py-1">
-              {tabs.map((t) => {
+              {visibleTabs.map((t) => {
                 const isActive = active !== null && samePath(t.path, active);
                 return (
                   <div
@@ -754,7 +796,7 @@ export function EditorPage({ visible = true }: { visible?: boolean }) {
           <div className="relative min-h-0 flex-1">
             {/* O Monaco fica sempre montado; sem abas, o estado vazio cobre ele. */}
             <div ref={containerRef} className="absolute inset-0" />
-            {tabs.length === 0 && (
+            {visibleTabs.length === 0 && (
               <div className="absolute inset-0 flex items-center justify-center bg-bg-elevated">
                 {!settings ? (
                   <Spinner />

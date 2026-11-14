@@ -1,12 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   Bot,
   CheckSquare,
-  ChevronDown,
-  ChevronRight,
-  File,
-  Folder,
+  FileCode2,
   FolderTree,
   GitBranch,
   Gauge,
@@ -19,16 +16,15 @@ import {
 } from "lucide-react";
 import type { DirEntry, ProjectWithGit } from "@shared/types";
 import { Button } from "@/components/ui/Button";
-import { EmptyState, LoadingRows, Spinner } from "@/components/ui/primitives";
+import { EmptyState, LoadingRows } from "@/components/ui/primitives";
 import { GitPanel } from "@/components/GitPanel";
 import { PreviewPanel } from "@/components/preview/PreviewPanel";
 import { MonitorView } from "@/components/runner/MonitorView";
 import { ProjectScriptsSection } from "@/components/runner/ProjectScripts";
 import { RunnerOutput } from "@/components/runner/RunnerOutput";
 import { TerminalView, type Status } from "@/pages/TerminalPage";
-import { attempt } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { relativeDay, timeAgo } from "@/lib/format";
+import { relativeDay } from "@/lib/format";
 import { tr } from "@/lib/i18n";
 import type { PanelId } from "@/lib/workspaceLayout";
 import { useAIStore } from "@/stores/useAIStore";
@@ -38,11 +34,16 @@ import { useSettingsStore } from "@/stores/useSettingsStore";
 import { useTasksStore } from "@/stores/useTasksStore";
 import { usePluginsStore } from "@/stores/usePluginsStore";
 import { toast, useUIStore } from "@/stores/useUIStore";
+import { FilesTree } from "@/components/FilesTree";
+import { useWorkspaceStore } from "@/stores/useWorkspaceStore";
+import { findGroupWith } from "@/lib/workspaceLayout";
+import { EditorSlot, useEditorDock } from "./EditorDock";
 
-const Markdown = lazy(() => import("react-markdown"));
+import { NotesEditor } from "./NotesEditor";
 
 export const PANEL_META: Record<PanelId, { label: string; icon: LucideIcon }> = {
   files: { label: tr("Arquivos"), icon: FolderTree },
+  editor: { label: tr("Editor"), icon: FileCode2 },
   terminal: { label: tr("Terminal"), icon: SquareTerminal },
   git: { label: tr("Git"), icon: GitBranch },
   preview: { label: tr("Preview"), icon: MonitorPlay },
@@ -55,54 +56,20 @@ export const PANEL_META: Record<PanelId, { label: string; icon: LucideIcon }> = 
 
 // --- Arquivos ----------------------------------------------------------------------
 
-/** Pastas que começam fechadas e não são listadas sem pedir (pesadas e raramente úteis). */
-const HEAVY = new Set(["node_modules", ".git", "dist", "build", ".next", "coverage", "target", "out"]);
-
-function TreeNode({ entry, depth }: { entry: DirEntry; depth: number }) {
-  const navigate = useUIStore((s) => s.navigate);
-  const [open, setOpen] = useState(false);
-  const [children, setChildren] = useState<DirEntry[] | null>(null);
-
-  const toggle = async () => {
-    if (!entry.isDirectory) {
-      navigate("editor", entry.path);
-      return;
-    }
-    if (!open && children === null) setChildren((await attempt(window.workspace.files.list(entry.path))) ?? []);
-    setOpen(!open);
-  };
-
-  return (
-    <li>
-      <button
-        onClick={() => void toggle()}
-        className={cn("flex w-full items-center gap-1 rounded px-1 py-[3px] text-left text-[12.5px] hover:bg-bg-hover", HEAVY.has(entry.name) ? "text-text-faint" : "text-text-muted hover:text-text")}
-        style={{ paddingLeft: 4 + depth * 12 }}
-        title={entry.isDirectory ? entry.path : tr("Abrir no editor")}
-      >
-        {entry.isDirectory ? (open ? <ChevronDown size={12} className="shrink-0" /> : <ChevronRight size={12} className="shrink-0" />) : <span className="w-3 shrink-0" />}
-        {entry.isDirectory ? <Folder size={13} className="shrink-0 text-accent/80" /> : <File size={13} className="shrink-0 text-text-faint" />}
-        <span className="truncate">{entry.name}</span>
-      </button>
-      {open && children && (
-        <ul>
-          {children.map((c) => (
-            <TreeNode key={c.path} entry={c} depth={depth + 1} />
-          ))}
-          {children.length === 0 && <li className="py-0.5 text-[11px] text-text-faint" style={{ paddingLeft: 20 + depth * 12 }}>{tr("Pasta vazia")}</li>}
-        </ul>
-      )}
-    </li>
-  );
-}
-
 function FilesPanel({ project }: { project: ProjectWithGit }) {
-  const [entries, setEntries] = useState<DirEntry[] | null>(null);
+  const roots = useMemo(() => [project.localPath], [project.localPath]);
+  const [currentPath, setCurrentPath] = useState(project.localPath);
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
-  useEffect(() => {
-    setEntries(null);
-    void attempt(window.workspace.files.list(project.localPath)).then((e) => setEntries(e ?? []));
-  }, [project.localPath, version]);
+  const refreshPaths = useMemo(() => [currentPath], [currentPath]);
+  const openFile = (entry: DirEntry) => {
+    setSelectedPath(entry.path);
+    useEditorDock.getState().openFile(project.id, entry.path);
+    const workspace = useWorkspaceStore.getState();
+    const layout = workspace.layoutOf(project.id);
+    const target = layout ? findGroupWith(layout, "editor") ?? findGroupWith(layout, "preview") : null;
+    workspace.openPanel(project.id, "editor", target?.id);
+  };
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between border-b border-border-subtle px-2 py-1 text-[11px] text-text-faint">
@@ -111,17 +78,7 @@ function FilesPanel({ project }: { project: ProjectWithGit }) {
           <RefreshCw size={11} />
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto p-1">
-        {entries === null ? (
-          <LoadingRows rows={4} />
-        ) : (
-          <ul key={version}>
-            {entries.map((e) => (
-              <TreeNode key={e.path} entry={e} depth={0} />
-            ))}
-          </ul>
-        )}
-      </div>
+      <div className="min-h-0 flex-1"><FilesTree compact roots={roots} currentPath={currentPath} selectedPath={selectedPath} refreshKey={version} refreshPaths={refreshPaths} onOpenDirectory={setCurrentPath} onOpenFile={openFile} /></div>
     </div>
   );
 }
@@ -129,21 +86,19 @@ function FilesPanel({ project }: { project: ProjectWithGit }) {
 // --- Terminal ----------------------------------------------------------------------
 
 function TerminalPanel({ project, visible }: { project: ProjectWithGit; visible: boolean }) {
+  const [shell] = useState(() => useSettingsStore.getState().settings?.defaultTerminal ?? "powershell");
   const [status, setStatus] = useState<Status | undefined>();
-  // Trocar a chave reinicia a sessão (ex.: depois de digitar "exit").
-  const [generation, setGeneration] = useState(0);
   return (
     <div className="relative h-full">
       <TerminalView
-        key={generation}
-        tab={{ key: `ws-${project.id}-${generation}`, cwd: project.localPath, shell: "powershell", title: project.name }}
+        tab={{ key: `ws-${project.id}`, cwd: project.localPath, shell, title: project.name }}
         layout="tabs"
         shown={visible}
         focused={visible}
         status={status}
         onFocus={() => undefined}
         onStatus={setStatus}
-        onExit={() => setGeneration((g) => g + 1)}
+        onExit={() => useWorkspaceStore.getState().close(project.id, "terminal")}
       />
     </div>
   );
@@ -217,73 +172,6 @@ function NotesPanel({ project }: { project: ProjectWithGit }) {
     );
   }
   return <NotesEditor project={project} />;
-}
-
-function NotesEditor({ project }: { project: ProjectWithGit }) {
-  const [text, setText] = useState<string | null>(null);
-  const [savedAt, setSavedAt] = useState<string | null>(null);
-  const [preview, setPreview] = useState(false);
-  const dirty = useRef(false);
-  const timer = useRef<number | null>(null);
-
-  useEffect(() => {
-    void attempt(window.workspace.notes.get(project.id)).then((n) => {
-      setText(n?.content ?? "");
-      setSavedAt(n?.updatedAt ?? null);
-    });
-  }, [project.id]);
-
-  const save = useCallback(
-    async (content: string) => {
-      const n = await attempt(window.workspace.notes.save(project.id, content));
-      if (n) {
-        dirty.current = false;
-        setSavedAt(n.updatedAt);
-      }
-    },
-    [project.id]
-  );
-
-  // Salva sozinho 700 ms depois de parar de digitar (e ao sair do painel).
-  const onChange = (value: string) => {
-    setText(value);
-    dirty.current = true;
-    if (timer.current) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => void save(value), 700);
-  };
-  useEffect(
-    () => () => {
-      if (timer.current) window.clearTimeout(timer.current);
-    },
-    []
-  );
-
-  if (text === null) return <LoadingRows rows={3} />;
-  return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b border-border-subtle px-2 py-1 text-[11px] text-text-faint">
-        <span>{dirty.current ? tr("Salvando...") : savedAt ? tr("Salvo {time}", { time: timeAgo(savedAt) }) : tr("Markdown, salvo sozinho")}</span>
-        <Button size="xs" variant="ghost" onClick={() => setPreview(!preview)}>
-          {preview ? tr("Editar") : tr("Visualizar")}
-        </Button>
-      </div>
-      {preview ? (
-        <div className="prose prose-sm min-h-0 max-w-none flex-1 overflow-auto p-3 text-text dark:prose-invert">
-          <Suspense fallback={<Spinner />}>
-            <Markdown>{text || tr("_Nota vazia._")}</Markdown>
-          </Suspense>
-        </div>
-      ) : (
-        <textarea
-          value={text}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={tr("Decisões, comandos úteis, links, o que falta fazer...")}
-          spellCheck={false}
-          className="min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-[12.5px] leading-relaxed text-text placeholder:text-text-faint focus:outline-none"
-        />
-      )}
-    </div>
-  );
 }
 
 // --- IA ----------------------------------------------------------------------------
@@ -373,6 +261,8 @@ export function PanelContent({ panel, project, visible }: { panel: PanelId; proj
   switch (panel) {
     case "files":
       return <FilesPanel project={project} />;
+    case "editor":
+      return <EditorSlot id={project.id} visible={visible} project={project} />;
     case "terminal":
       return <TerminalPanel project={project} visible={visible} />;
     case "git":
