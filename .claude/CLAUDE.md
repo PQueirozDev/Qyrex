@@ -6,7 +6,7 @@ Sempre responda e comente o código em **português do Brasil**, com acentuaçã
 
 ## Qyrex 2.4.0 (2026-11-14, revisão aprovada)
 
-- Usuário pediu implementar a revisão de melhorias e refinar o visual, abrindo app e site na tela antes do commit. Após revisar o site com a composição anterior e o fundo interativo em pixel art, aprovou o resultado e autorizou o commit. A distribuição da 2.4 ainda não foi publicada.
+- Usuário pediu implementar a revisão de melhorias e refinar o visual, abrindo app e site na tela antes do commit. Após revisar o site com a composição anterior e o fundo interativo em pixel art, aprovou o resultado e autorizou o commit. Publicada em 2026-12-11 (QrzSpace-releases), junto com a correção do `/usage` do Claude Code: o formato novo traz trechos como "· 1h 1m of 5h" antes do "resets"; `parseClaudeUsage` ignora esses trechos.
 - Workspace usa hospedeiros DOM estáveis por painel e portais que não trocam de recipiente, preservando PTY e estado ao mover/dividir/trocar presets. Fechar remove o painel e encerra a sessão. `EditorDock.tsx` mantém um único Monaco compartilhado pela página Editor e os painéis de projeto; modelos/rascunhos não são duplicados.
 - Histórico no `useUIStore` + botões no Header e Alt+setas. Parâmetros consumidos não são repetidos como ação ao voltar. Arquivos fica montado após primeira visita para preservar contexto; seus efeitos de link consideram visibilidade.
 - Preview guarda preferências por projeto, reapresenta URL com Reabrir explícito e coordena a posse da view nativa única. Terminal diferencia silêncio de conclusão e libera handlers/buffers de sessões encerradas.
