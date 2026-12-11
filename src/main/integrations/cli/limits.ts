@@ -41,10 +41,13 @@ export function parseResetText(text: string, now = new Date()): Date | null {
   return date;
 }
 
-/** Linhas "Current session: 31% used · resets Sep 26, 4:19am (America/Sao_Paulo)" do `/usage`. */
+/**
+ * Linhas "Current session: 31% used · resets Sep 26, 4:19am (America/Sao_Paulo)" do `/usage`.
+ * Versões novas põem trechos no meio ("· 1h 1m of 5h", "· day 7 of 7"); eles são ignorados.
+ */
 export function parseClaudeUsage(text: string, now = new Date()): SubscriptionLimitWindow[] {
   const windows: SubscriptionLimitWindow[] = [];
-  const re = /^\s*Current (session|week)(?:\s*\(([^)]+)\))?:\s*(\d+(?:\.\d+)?)%\s*used(?:\s*[·•-]\s*resets\s+(.+?))?\s*$/gim;
+  const re = /^\s*Current (session|week)(?:\s*\(([^)]+)\))?:\s*(\d+(?:\.\d+)?)%\s*used(?:\s*[·•-][^·•\n]*?)*?(?:\s*[·•-]\s*resets\s+(.+?))?\s*$/gim;
   for (const m of text.matchAll(re)) {
     const scope = m[2]?.trim() ?? "";
     const allModels = !scope || /all models/i.test(scope);

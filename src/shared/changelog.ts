@@ -38,6 +38,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       { kind: "fixed", items: [
         { pt: "Notas preserva o rascunho e conclui gravações pendentes ao fechar o painel. Respostas antigas de busca não substituem a consulta atual.", en: "Notes preserves drafts and completes pending saves when closing the panel. Older search responses no longer replace the current query." },
         { pt: "O terminal diferencia ausência de saída recente de conclusão do comando e libera registros de sessões encerradas.", en: "The terminal distinguishes a lack of recent output from command completion and releases records for ended sessions." },
+        { pt: "Os limites da assinatura do Claude Code voltaram a aparecer: o formato novo do /usage, que mostra o tempo da janela no meio da linha, não era reconhecido.", en: "Claude Code subscription limits show up again: the new /usage format, which shows the window time in the middle of the line, was not recognized." },
       ] },
     ],
   },

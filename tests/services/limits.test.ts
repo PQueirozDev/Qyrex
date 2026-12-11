@@ -27,6 +27,23 @@ describe("Limites da assinatura: Claude Code /usage", () => {
     expect(w[2].resetsAt).toBeNull();
   });
 
+  it("aceita o formato novo com o tempo da janela no meio da linha", () => {
+    const text = [
+      "Current session: 65% used · 1h 1m of 5h · resets Sep 26, 10:30pm (America/Sao_Paulo)",
+      "Current week (all models): 60% used · day 7 of 7 · resets Sep 27, 2am (America/Sao_Paulo)",
+      "Current week (Opus only): 12% used · day 7 of 7",
+    ].join("\n");
+    const w = parseClaudeUsage(text, now);
+    expect(w.map((x) => [x.kind, x.label, x.usedPercent])).toEqual([
+      ["session", null, 65],
+      ["week", null, 60],
+      ["model", "Opus", 12],
+    ]);
+    expect(new Date(w[0].resetsAt!).getTime()).toBe(new Date(2026, 8, 26, 22, 30).getTime());
+    expect(new Date(w[1].resetsAt!).getTime()).toBe(new Date(2026, 8, 27, 2, 0).getTime());
+    expect(w[2].resetsAt).toBeNull();
+  });
+
   it("não inventa números quando não há linhas de uso", () => {
     expect(parseClaudeUsage("Not logged in", now)).toEqual([]);
   });
